@@ -402,19 +402,47 @@
       toast(`重要度已设为 ${['I','II','III','IV','V'][level-1]}`); render();
     } catch (error) { status('设置重要度失败：'+error.message, 'error'); }
   }
+  let pronunciationAudio = null;
+  function playRemotePronunciation(text) {
+    try {
+      if (!pronunciationAudio) pronunciationAudio = new Audio();
+      pronunciationAudio.pause();
+      pronunciationAudio.src = 'https://dict.youdao.com/dictvoice?audio=' + encodeURIComponent(text) + '&type=2';
+      const played = pronunciationAudio.play();
+      if (played && typeof played.catch === 'function') {
+        played.catch(() => status('发音播放被浏览器拦截，请再点一次。', 'error'));
+      }
+    } catch (_) {
+      status('当前浏览器无法播放发音。', 'error');
+    }
+  }
   function speakWord(row) {
     const text = row?.word?.w;
     if (!text) return;
-    if (!('speechSynthesis' in window)) { status('当前浏览器不支持语音朗读。', 'error'); return; }
     const synth = window.speechSynthesis;
+    if (!synth || typeof window.SpeechSynthesisUtterance !== 'function') {
+      playRemotePronunciation(text);
+      return;
+    }
+    const voices = synth.getVoices();
+    const voice = voices.find(v => v.lang === 'en-US') || voices.find(v => v.lang.startsWith('en'));
+    // 内嵌浏览器经常有 speechSynthesis 但没有英文 voice；这时直接走在线词典音频。
+    if (!voice) { playRemotePronunciation(text); return; }
     synth.cancel();
+    let started = false, fallback = false;
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'en-US';
     utterance.rate = 0.85;
-    const voices = synth.getVoices();
-    const voice = voices.find(v => v.lang === 'en-US') || voices.find(v => v.lang.startsWith('en'));
-    if (voice) utterance.voice = voice;
+    utterance.voice = voice;
+    const remoteOnce = () => {
+      if (fallback) return;
+      fallback = true;
+      playRemotePronunciation(text);
+    };
+    utterance.onstart = () => { started = true; };
+    utterance.onerror = () => { if (!started) remoteOnce(); };
     synth.speak(utterance);
+    setTimeout(() => { if (!started && !synth.speaking) remoteOnce(); }, 1000);
   }
   async function deleteWord() {
     if (!deleteTarget) return;
@@ -497,7 +525,7 @@
       <p class="meaning-label">中文辅助</p><span class="provenance">${esc(explanation?.cn?source:'词典原文')}</span><p class="definition">${esc(chinese || '暂无中文释义，可手动填写。')}</p>
       ${!w.cn||!w.en?`<p class="source-note">词典${!w.cn?'缺中文':''}${!w.cn&&!w.en?'、':''}${!w.en?'缺英文':''}${w.lookupStatus==='NOT_FOUND'?' · 未查到完整词条':''}</p>`:''}
       <details class="dictionary"><summary>查看词典原文${w.lookupWord!==w.w?' · '+esc(w.lookupWord):''}</summary><p>中文：${esc(w.cn||'暂无中文释义')}</p><p>英文：${esc(w.en||'暂无英文释义')}</p><p>来源：ECDICT。词典条目可能包含多个词义，未自动判断本句用法。</p></details>
-      <div class="card-actions"><button data-action="speak" type="button" title="用设备英文语音朗读">发音</button><button data-action="edit" type="button" ${disabled?'disabled':''}>手动填写 / 修改</button>${starButton}${importancePicker}${row.entry?'<button data-action="delete" type="button" class="danger">移出</button>':''}</div>
+      <div class="card-actions"><button data-action="speak" type="button" title="优先使用设备英文语音，不支持时使用在线词典发音">发音</button><button data-action="edit" type="button" ${disabled?'disabled':''}>手动填写 / 修改</button>${starButton}${importancePicker}${row.entry?'<button data-action="delete" type="button" class="danger">移出</button>':''}</div>
       ${row.entry?`<p class="source-note">下次复习：${new Date(row.entry.dueAt).toLocaleString('zh-CN')}${row.entry.planDay>0?' · 第 '+row.entry.planDay+' 天':''}</p>`:''}
       ${state.view==='review'?'<div class="review-actions"><button data-rating="again" type="button">不会 · 10 分钟</button><button data-rating="hard" type="button">模糊 · 明天</button><button data-rating="good" type="button">掌握 · 延后复习</button></div>':''}`}
     </article>`;
