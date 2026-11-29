@@ -497,7 +497,7 @@
       <p class="meaning-label">中文辅助</p><span class="provenance">${esc(explanation?.cn?source:'词典原文')}</span><p class="definition">${esc(chinese || '暂无中文释义，可手动填写。')}</p>
       ${!w.cn||!w.en?`<p class="source-note">词典${!w.cn?'缺中文':''}${!w.cn&&!w.en?'、':''}${!w.en?'缺英文':''}${w.lookupStatus==='NOT_FOUND'?' · 未查到完整词条':''}</p>`:''}
       <details class="dictionary"><summary>查看词典原文${w.lookupWord!==w.w?' · '+esc(w.lookupWord):''}</summary><p>中文：${esc(w.cn||'暂无中文释义')}</p><p>英文：${esc(w.en||'暂无英文释义')}</p><p>来源：ECDICT。词典条目可能包含多个词义，未自动判断本句用法。</p></details>
-      <div class="card-actions"><button data-action="speak" type="button" title="用设备英文语音朗读">🔊 发音</button><button data-action="edit" type="button" ${disabled?'disabled':''}>手动填写 / 修改</button>${starButton}${importancePicker}${row.entry?'<button data-action="delete" type="button" class="danger">移出</button>':''}</div>
+      <div class="card-actions"><button data-action="speak" type="button" title="用设备英文语音朗读">发音</button><button data-action="edit" type="button" ${disabled?'disabled':''}>手动填写 / 修改</button>${starButton}${importancePicker}${row.entry?'<button data-action="delete" type="button" class="danger">移出</button>':''}</div>
       ${row.entry?`<p class="source-note">下次复习：${new Date(row.entry.dueAt).toLocaleString('zh-CN')}${row.entry.planDay>0?' · 第 '+row.entry.planDay+' 天':''}</p>`:''}
       ${state.view==='review'?'<div class="review-actions"><button data-rating="again" type="button">不会 · 10 分钟</button><button data-rating="hard" type="button">模糊 · 明天</button><button data-rating="good" type="button">掌握 · 延后复习</button></div>':''}`}
     </article>`;
