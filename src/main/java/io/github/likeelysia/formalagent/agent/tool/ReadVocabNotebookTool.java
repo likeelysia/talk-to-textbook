@@ -120,6 +120,7 @@ public class ReadVocabNotebookTool implements Tool {
         value.put("in_review", entry.queuedAt() > 0);
         value.put("plan_day", entry.planDay());
         value.put("starred", entry.starred());
+        value.put("importance", entry.importance());
         value.put("review_count", entry.reviewCount());
         value.put("streak", entry.streak());
         value.put("last_rating", lastRating(entry));

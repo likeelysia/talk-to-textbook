@@ -110,9 +110,11 @@ class VocabIsolationTest {
         try {
             for (String[] route : new String[][] {{"GET", "/vocab.html"}, {"GET", "/api/vocab/book"},
                     {"POST", "/api/vocab/extract"}, {"POST", "/api/vocab/docx"},
-                    {"POST", "/api/vocab/explain"}, {"POST", "/api/vocab/book"},
+                    {"POST", "/api/vocab/book"},
                     {"PATCH", "/api/vocab/book/abc-123"}, {"DELETE", "/api/vocab/book/abc-123"},
-                    {"POST", "/api/vocab/book/abc-123/review"}}) {
+                    {"POST", "/api/vocab/book/abc-123/review"},
+                    {"POST", "/api/vocab/book/abc-123/star"},
+                    {"POST", "/api/vocab/book/abc-123/importance"}}) {
                 var request = new MockHttpServletRequest(route[0], route[1]);
                 request.setContentType("application/json");
                 var response = new MockHttpServletResponse();

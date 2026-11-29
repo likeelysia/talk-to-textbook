@@ -29,6 +29,7 @@ public class VocabNotebook {
     private static final int MAX_BYTES = 16 * 1024 * 1024;
     public static final int MAX_PLAN_DAYS = 180;
     public static final int MAX_DAY_WORDS = 200;
+    public static final int MAX_IMPORTANCE = 5;
     private final ObjectMapper mapper;
     private final Path file;
     private final Path planFile;
@@ -37,7 +38,12 @@ public class VocabNotebook {
     public record Review(long at, String rating) { }
     public record Entry(String id, VocabService.Word word, long savedAt, long dueAt, int streak,
                         int reviewCount, List<Review> history, long queuedAt, int planDay,
-                        boolean starred) { }
+                        boolean starred, int importance) {
+        public Entry {
+            if (!starred) importance = 0;
+            else importance = Math.max(1, Math.min(MAX_IMPORTANCE, importance));
+        }
+    }
     public record Plan(int days, long createdAt) { }
     public record Book(List<Entry> entries, long now) { }
     private record Saved(List<Entry> entries) { }
@@ -79,11 +85,12 @@ public class VocabNotebook {
             Integer found = index.get(key);
             if (found == null) {
                 index.put(key, entries.size());
-                entries.add(new Entry(UUID.randomUUID().toString(), word, clock.millis(), clock.millis(), 0, 0, List.of(), 0, 0, false));
+                entries.add(new Entry(UUID.randomUUID().toString(), word, clock.millis(), clock.millis(), 0, 0, List.of(), 0, 0, false, 0));
             } else {
                 Entry old = entries.get(found);
                 entries.set(found, new Entry(old.id(), mergeWord(old.word(), word), old.savedAt(), old.dueAt(),
-                        old.streak(), old.reviewCount(), old.history(), old.queuedAt(), old.planDay(), old.starred()));
+                        old.streak(), old.reviewCount(), old.history(), old.queuedAt(), old.planDay(), old.starred(),
+                        old.importance()));
             }
         }
         if (entries.size() > MAX_ENTRIES) throw new AgentException("生词本最多保存 " + MAX_ENTRIES + " 条，请先整理或删除旧条目");
@@ -108,7 +115,7 @@ public class VocabNotebook {
                 throw new AgentException("请保留原单词与来源原句；其他语境可以另存为新条目");
             if (fillingContext && entries.stream().anyMatch(e -> !e.id().equals(id) && sameMeaning(e.word(), word)))
                 throw new AgentException("生词本已有同词同原句条目，请使用已有条目");
-            Entry updated = new Entry(id, word, old.savedAt(), old.dueAt(), old.streak(), old.reviewCount(), old.history(), old.queuedAt(), old.planDay(), old.starred());
+            Entry updated = new Entry(id, word, old.savedAt(), old.dueAt(), old.streak(), old.reviewCount(), old.history(), old.queuedAt(), old.planDay(), old.starred(), old.importance());
             entries.set(i, updated); write(entries); return updated;
         }
         throw new AgentException("生词条目不存在，请刷新");
@@ -128,7 +135,7 @@ public class VocabNotebook {
             history.add(new Review(clock.millis(), rating));
             if (history.size() > 20) history = new ArrayList<>(history.subList(history.size() - 20, history.size()));
             Entry updated = new Entry(id, old.word(), old.savedAt(), clock.millis() + delay, streak,
-                    old.reviewCount() + 1, List.copyOf(history), 0, 0, old.starred());
+                    old.reviewCount() + 1, List.copyOf(history), 0, 0, old.starred(), old.importance());
             entries.set(i, updated); write(entries); return updated;
         }
         throw new AgentException("生词条目不存在，请刷新");
@@ -169,23 +176,51 @@ public class VocabNotebook {
             if (!wanted.contains(old.id())) continue;
             if (old.queuedAt() == 0 || old.planDay() != day)
                 entries.set(i, new Entry(old.id(), old.word(), old.savedAt(), old.dueAt(), old.streak(),
-                        old.reviewCount(), old.history(), clock.millis(), day, old.starred()));
+                        old.reviewCount(), old.history(), clock.millis(), day, old.starred(), old.importance()));
         }
         write(entries);
         return new Book(List.copyOf(entries), clock.millis());
     }
 
-    /** 标记/取消今日复习卡片上的小星星；刷新后仍保留。 */
+    /** 标记/取消今日复习卡片上的小星星；刷新后仍保留。默认重要度为 I。 */
     public synchronized Entry setStarred(String id, boolean starred) {
+        return setStarred(id, starred, null);
+    }
+
+    public synchronized Entry setStarred(String id, boolean starred, Integer importance) {
         List<Entry> entries = read();
         for (int i = 0; i < entries.size(); i++) {
             Entry old = entries.get(i);
             if (!old.id().equals(id)) continue;
+            int level = !starred ? 0
+                    : importance != null ? checkedImportance(importance)
+                    : old.starred() && old.importance() > 0 ? old.importance() : 1;
             Entry updated = new Entry(old.id(), old.word(), old.savedAt(), old.dueAt(), old.streak(),
-                    old.reviewCount(), old.history(), old.queuedAt(), old.planDay(), starred);
+                    old.reviewCount(), old.history(), old.queuedAt(), old.planDay(), starred, level);
             entries.set(i, updated); write(entries); return updated;
         }
         throw new AgentException("生词条目不存在，请刷新");
+    }
+
+    /** 只有已标星的词才能设置重要度；未标星时请先标星。 */
+    public synchronized Entry setImportance(String id, int importance) {
+        int level = checkedImportance(importance);
+        List<Entry> entries = read();
+        for (int i = 0; i < entries.size(); i++) {
+            Entry old = entries.get(i);
+            if (!old.id().equals(id)) continue;
+            if (!old.starred()) throw new AgentException("请先标星，再设置重要度");
+            Entry updated = new Entry(old.id(), old.word(), old.savedAt(), old.dueAt(), old.streak(),
+                    old.reviewCount(), old.history(), old.queuedAt(), old.planDay(), true, level);
+            entries.set(i, updated); write(entries); return updated;
+        }
+        throw new AgentException("生词条目不存在，请刷新");
+    }
+
+    private static int checkedImportance(int importance) {
+        if (importance < 1 || importance > MAX_IMPORTANCE)
+            throw new AgentException("重要度只能是 I–V（1–5）");
+        return importance;
     }
 
     public synchronized Plan plan() {
@@ -286,7 +321,8 @@ public class VocabNotebook {
                 Math.max(first.streak(), duplicate.streak()), Math.max(first.reviewCount(), duplicate.reviewCount()),
                 List.copyOf(history), first.queuedAt() != 0 ? first.queuedAt() : duplicate.queuedAt(),
                 first.planDay() != 0 ? first.planDay() : duplicate.planDay(),
-                first.starred() || duplicate.starred());
+                first.starred() || duplicate.starred(),
+                Math.max(first.importance(), duplicate.importance()));
     }
 
     private List<Entry> read() {
@@ -315,7 +351,8 @@ public class VocabNotebook {
                 w.forms().stream().limit(100).toList(), w.count(), w.examples().stream().limit(3).toList(),
                 w.lemma(), w.lookupWord(), w.lookupStatus(), w.explanation(), w.customPos());
         return new Entry(entry.id(), fixed, entry.savedAt(), entry.dueAt(), entry.streak(),
-                entry.reviewCount(), entry.history(), entry.queuedAt(), entry.planDay(), entry.starred());
+                entry.reviewCount(), entry.history(), entry.queuedAt(), entry.planDay(), entry.starred(),
+                entry.importance());
     }
 
     private void write(List<Entry> entries) {

@@ -66,11 +66,12 @@ public class UserAccessFilter extends OncePerRequestFilter {
         if (path.equals("/api/vocab/book")) {
             return "GET".equals(m) || "POST".equals(m) && isJson(r.getContentType());
         }
-        if (path.equals("/api/vocab/extract") || path.equals("/api/vocab/explain")
+        if (path.equals("/api/vocab/extract")
                 || path.equals("/api/vocab/docx") || path.matches("/api/vocab/book/[A-Za-z0-9-]{1,40}/review")) {
             return "POST".equals(m) && isJson(r.getContentType());
         }
-        if (path.matches("/api/vocab/book/[A-Za-z0-9-]{1,40}/star")) {
+        if (path.matches("/api/vocab/book/[A-Za-z0-9-]{1,40}/star")
+                || path.matches("/api/vocab/book/[A-Za-z0-9-]{1,40}/importance")) {
             return "POST".equals(m) && isJson(r.getContentType());
         }
         if (path.matches("/api/vocab/book/[A-Za-z0-9-]{1,40}")) {

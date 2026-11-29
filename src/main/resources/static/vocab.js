@@ -5,11 +5,11 @@
   let articleKey = null;
   let identityStopped = false;
   const state = { view: 'article', words: [], book: [], selected: new Set(), contexts: new Map(),
-    revealed: new Set(), version: 0, snapshot: null, extractTask: null, importTask: null, aiTasks: new Map(), aiErrors: new Map(),
+    revealed: new Set(), version: 0, snapshot: null, extractTask: null, importTask: null,
     limit: 40, saving: false, queueing: false, downloading: false, bookLoading: false, bookLoaded: false, serverOffset: 0, importMode: false,
     planDays: 0, reviewDay: null, dayPage: 1, queuePage: 1, queueDay: 0, queueIds: [] };
   const searches = {article:{query:'',filter:'all'}, book:{query:'',filter:'all'}, review:{query:'',filter:'all'}};
-  let saveTimer, editTarget, deleteTarget, contextTarget;
+  let saveTimer, editTarget, deleteTarget;
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const stale = () => state.view === 'article' && !state.importMode && state.snapshot !== $('article').value.trim();
   const now = () => Date.now() + state.serverOffset;
@@ -25,8 +25,6 @@
 
   async function json(url, options = {}) {
     const response = await authFetch(url, { ...options, headers: {'Content-Type':'application/json', ...(options.headers || {})} });
-    if (response.status === 404 && url === '/api/vocab/explain')
-      throw new Error('当前运行的后端不支持 AI 解释，请在 IDEA 停止并重新启动项目，再刷新页面重新提取。');
     let data;
     try { data = await response.json(); } catch (_) { throw new Error('服务器没有返回有效结果，请稍后重试'); }
     await verifyVocabIdentity();
@@ -55,8 +53,11 @@
     const result = list.filter(r => filter === 'all' ? true : filter === 'selected' ? state.selected.has(r.key)
       : filter === 'missing' ? !(explanationOf(r)?.cn || r.word.cn) || !(explanationOf(r)?.en || r.word.en)
       : (r.word.tag || '').includes(filter));
-    // 星标是“重点”：最终结果里优先，组内保留搜索/筛选/原始顺序。
-    return result.sort((a, b) => Number(!!b.entry?.starred) - Number(!!a.entry?.starred));
+    // 星标词按重要度 V→I 置顶；未标星/未设置重要度的排在后面。
+    return result.sort((a, b) => {
+      const level = (b.entry?.importance || 0) - (a.entry?.importance || 0);
+      return level || Number(!!b.entry?.starred) - Number(!!a.entry?.starred);
+    });
   }
   function exportRows() {
     const scope = $('exportScope').value;
@@ -89,8 +90,6 @@
     $('btnImport').textContent = '导入文档';
     state.extractTask?.controller.abort();
     state.extractTask = null;
-    for (const task of state.aiTasks.values()) task.controller.abort();
-    state.aiTasks.clear(); state.aiErrors.clear();
     $('btnExtract').disabled = false;
   }
   function articleChanged() {
@@ -199,7 +198,7 @@
       if (state.extractTask !== task || task.version !== state.version) return;
       state.words = data.words; state.snapshot = article; state.selected.clear(); state.contexts.clear(); state.limit = 40;
       const missingCn = data.words.filter(w => !w.cn).length, missingEn = data.words.filter(w => !w.en).length;
-      status(`提取完成：${data.total} 个不同词条；缺中文 ${missingCn} 个，缺英文 ${missingEn} 个。可勾选生词，或按需补充解释。`, 'success');
+      status(`提取完成：${data.total} 个不同词条；缺中文 ${missingCn} 个，缺英文 ${missingEn} 个。可勾选生词，或手动补充释义。`, 'success');
       if (data.words.some(w => !Array.isArray(w.examples)))
         status('提取结果没有来源原句：当前运行的后端可能仍是旧版本。请在 IDEA 停止并重新启动项目，刷新页面后重新提取。', 'error');
       render();
@@ -355,45 +354,6 @@
       state.words = state.words.map(w => w === row.word ? word : w);
     }
   }
-  async function explain(row) {
-    if (stale() || state.aiTasks.has(row.key)) return;
-    const example = contextOf(row);
-    if (!example) {
-      contextTarget = row; $('contextTitle').textContent = '补充原句 · '+row.word.w;
-      $('contextInput').value = ''; $('contextError').textContent = ''; $('contextDialog').showModal();
-      $('contextInput').focus(); return;
-    }
-    state.aiErrors.delete(row.key);
-    const task = {controller:new AbortController()}; state.aiTasks.set(row.key, task); render();
-    status(`正在为 ${row.word.w} 生成本句解释，会调用已配置的模型…`);
-    try {
-      const explanation = await post('/api/vocab/explain', {word:row.word, example, level:$('level').value}, {signal:task.controller.signal});
-      if (state.aiTasks.get(row.key) !== task || !current(row) || stale()) return;
-      await replaceWord(row, {...row.word, explanation});
-      status('AI 解释已生成，请核对词义；需要时可手动修改。文章词条需加入生词本才能长期保存。', 'success');
-    } catch (error) {
-      if (state.aiTasks.get(row.key) === task && current(row) && error.name !== 'AbortError') {
-        state.aiErrors.set(row.key, {context:example, message:error.message}); status(error.message, 'error');
-      }
-    }
-    finally { if (state.aiTasks.get(row.key) === task) { state.aiTasks.delete(row.key); render(); } }
-  }
-  async function submitContext(event) {
-    event.preventDefault();
-    const row = contextTarget, example = $('contextInput').value.trim();
-    if (!row || !current(row) || stale()) { $('contextError').textContent = '文章或词条已经变化，请关闭后重新操作。'; return; }
-    const tokens = example.normalize('NFKC').replace(/[’‘ʼ]/g, "'").replace(/[‐‑]/g, '-').match(/[A-Za-z]+(?:['-][A-Za-z]+)*/g) || [];
-    if (!example || example.length > 400 || !tokens.some(w => w.toLowerCase() === row.word.w.toLowerCase())) {
-      $('contextError').textContent = '请填写包含这个单词的英文原句，最多 400 字符。'; return;
-    }
-    $('useContext').disabled = true;
-    try {
-      const word = {...row.word, examples:[example, ...(row.word.examples || []).filter(e => e !== example)].slice(0,3)};
-      await replaceWord(row, word); state.contexts.set(row.key, example);
-      $('contextDialog').close(); render(); const updated = rows().find(r => r.key === row.key); if (updated && !stale()) await explain(updated);
-    } catch (error) { $('contextError').textContent = error.message; }
-    finally { $('useContext').disabled = false; }
-  }
   function openEditor(row) {
     editTarget = row;
     const explanation = explanationOf(row);
@@ -408,7 +368,6 @@
     const pos = $('editPos').value.trim(), cn = $('editCn').value.trim(), en = $('editEn').value.trim(), row = editTarget;
     if (!cn && !en) { $('editError').textContent = '请至少填写一种语言的释义。'; return; }
     if (!current(row) || stale()) { $('editError').textContent = '文章或词条已经变化，请关闭后重新操作。'; return; }
-    const task = state.aiTasks.get(row.key); task?.controller.abort(); state.aiTasks.delete(row.key);
     $('saveEdit').disabled = true;
     try {
       await replaceWord(row, {...row.word, customPos: pos || null,
@@ -432,8 +391,30 @@
     try {
       const updated = await post('/api/vocab/book/'+row.entry.id+'/star', {starred:!row.entry.starred});
       state.book = state.book.map(e => e.id === updated.id ? updated : e);
-      status(updated.starred ? '已标记这个单词。' : '已取消标记。', 'success'); render();
+      status(updated.starred ? `已标星，重要度 ${['I','II','III','IV','V'][(updated.importance||1)-1]}` : '已取消标记，重要度已清零。', 'success'); render();
     } catch (error) { status('标记失败：'+error.message, 'error'); }
+  }
+  async function setImportance(row, level) {
+    if (!row.entry || !row.entry.starred) { status('请先标星，再设置重要度。', 'error'); return; }
+    try {
+      const updated = await post('/api/vocab/book/'+row.entry.id+'/importance', {importance:level});
+      state.book = state.book.map(e => e.id === updated.id ? updated : e);
+      toast(`重要度已设为 ${['I','II','III','IV','V'][level-1]}`); render();
+    } catch (error) { status('设置重要度失败：'+error.message, 'error'); }
+  }
+  function speakWord(row) {
+    const text = row?.word?.w;
+    if (!text) return;
+    if (!('speechSynthesis' in window)) { status('当前浏览器不支持语音朗读。', 'error'); return; }
+    const synth = window.speechSynthesis;
+    synth.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'en-US';
+    utterance.rate = 0.85;
+    const voices = synth.getVoices();
+    const voice = voices.find(v => v.lang === 'en-US') || voices.find(v => v.lang.startsWith('en'));
+    if (voice) utterance.voice = voice;
+    synth.speak(utterance);
   }
   async function deleteWord() {
     if (!deleteTarget) return;
@@ -495,24 +476,28 @@
   }
   function card(row) {
     const w = row.word, context = contextOf(row), explanation = explanationOf(row);
-    const pending = state.aiTasks.has(row.key), failure = state.aiErrors.get(row.key);
-    const aiHint = stale() ? '文章已修改，请重新提取后生成解释。' : pending ? '正在生成，请稍候。' : !context ? '缺少来源原句：点击下方按钮，补充原句后即可生成解释。' : '';
-    const aiError = failure?.context === context ? failure.message : '';
     const hidden = state.view === 'review' && !state.revealed.has(row.key), disabled = stale();
     const english = explanation?.en, chinese = explanation?.cn || w.cn;
     const source = explanation?.source || '词典原文';
+    const starred = !!row.entry?.starred;
+    const importance = row.entry?.importance || 0;
+    const starButton = row.entry && state.view !== 'article'
+      ? `<button data-action="star" type="button" class="${starred?'starred':''}" aria-pressed="${starred}">${starred?'★ 已标记':'☆ 标记'}</button>` : '';
+    const importancePicker = starred
+      ? `<span class="importance-picker" role="group" aria-label="重要度">${['I','II','III','IV','V'].map((label, i) =>
+          `<button type="button" data-action="importance" data-level="${i+1}" class="${importance===i+1?'active':''}" aria-pressed="${importance===i+1}">${label}</button>`).join('')}</span>`
+      : '';
     return `<article class="word-card" data-key="${esc(row.key)}">
-      <div class="word-head"><label class="check"><input type="checkbox" data-action="select" aria-label="勾选 ${esc(w.w)}" ${state.selected.has(row.key)?'checked':''} ${disabled?'disabled':''}><h3>${esc(w.w)}</h3>${row.entry?.starred?'<span class="star-mark" aria-label="已标记">★</span>':''}</label>${!hidden&&w.ph?`<span class="phonetic">/${esc(w.ph)}/</span>`:''}</div>
+      <div class="word-head"><label class="check"><input type="checkbox" data-action="select" aria-label="勾选 ${esc(w.w)}" ${state.selected.has(row.key)?'checked':''} ${disabled?'disabled':''}><h3>${esc(w.w)}</h3>${starred?'<span class="star-mark" aria-label="已标记">★</span>':''}${starred?`<span class="importance-mark" aria-label="重要度 ${importance}">${['I','II','III','IV','V'][importance-1]||'I'}</span>`:''}</label>${!hidden&&w.ph?`<span class="phonetic">/${esc(w.ph)}/</span>`:''}</div>
       <div class="meta">出现 ${w.count || 1} 次${w.lemma?` · 原形关系 ${esc(w.lemma)}`:''}${w.tag?` · <span class="tag">${esc(w.tag)}</span>`:''}${w.customPos?` · <span class="custom-badge">自定义词性：${esc(w.customPos)}</span>`:''}${row.entry?` · 已复习 ${row.entry.reviewCount} 次`:''}</div>
       <blockquote class="example">${esc(context || '暂无来源原句')}</blockquote>
-      ${(w.examples?.length||0)>1?`<label class="small">解释所用原句<select class="context-select" data-action="context" aria-label="选择来源原句">${w.examples.map(e=>`<option value="${esc(e)}" ${e===context?'selected':''}>${esc(e)}</option>`).join('')}</select></label>`:''}
+      ${(w.examples?.length||0)>1?`<label class="small">来源原句<select class="context-select" data-action="context" aria-label="选择来源原句">${w.examples.map(e=>`<option value="${esc(e)}" ${e===context?'selected':''}>${esc(e)}</option>`).join('')}</select></label>`:''}
       ${hidden?'<div class="review-hidden">先回想这个词在原句中的意思，再查看答案。</div><button data-action="reveal" type="button">查看释义</button>':`
-      ${$('mode').value==='en'?`<p class="meaning-label">${english?'PLAIN ENGLISH · 本句解释':w.en?'DICTIONARY ENGLISH · 词典释义':'ENGLISH · 待补充'}</p>${english?`<span class="provenance">${esc(source)}${explanation.level==='simple'?' · 简单':''}</span><p class="definition english">${esc(english)}</p>`:w.en?`<span class="provenance">词典原文 · 尚未简化</span><p class="definition english">${esc(w.en)}</p><p class="source-note">可能包含多个词义；点击 AI 解释，生成当前原句的易懂释义。</p>`:'<p class="missing">词典暂无英文释义。点击下方按钮，用 AI 补充本句解释，也可以手动填写。</p>'}`:''}
-      <p class="meaning-label">中文辅助</p><span class="provenance">${esc(explanation?.cn?source:'词典原文')}</span><p class="definition">${esc(chinese || '暂无中文释义，可使用 AI / 手动补充。')}</p>
+      ${$('mode').value==='en'?`<p class="meaning-label">${english?'PLAIN ENGLISH · 本句解释':w.en?'DICTIONARY ENGLISH · 词典释义':'ENGLISH · 待补充'}</p>${english?`<span class="provenance">${esc(source)}${explanation.level==='simple'?' · 简单':''}</span><p class="definition english">${esc(english)}</p>`:w.en?`<span class="provenance">词典原文 · 尚未简化</span><p class="definition english">${esc(w.en)}</p>`:'<p class="missing">词典暂无英文释义，可手动填写。</p>'}`:''}
+      <p class="meaning-label">中文辅助</p><span class="provenance">${esc(explanation?.cn?source:'词典原文')}</span><p class="definition">${esc(chinese || '暂无中文释义，可手动填写。')}</p>
       ${!w.cn||!w.en?`<p class="source-note">词典${!w.cn?'缺中文':''}${!w.cn&&!w.en?'、':''}${!w.en?'缺英文':''}${w.lookupStatus==='NOT_FOUND'?' · 未查到完整词条':''}</p>`:''}
       <details class="dictionary"><summary>查看词典原文${w.lookupWord!==w.w?' · '+esc(w.lookupWord):''}</summary><p>中文：${esc(w.cn||'暂无中文释义')}</p><p>英文：${esc(w.en||'暂无英文释义')}</p><p>来源：ECDICT。词典条目可能包含多个词义，未自动判断本句用法。</p></details>
-      ${aiHint?`<p class="source-note">${esc(aiHint)}</p>`:''}${aiError?`<p class="ai-error" role="alert">${esc(aiError)}</p>`:''}
-      <div class="card-actions"><button data-action="ai" type="button" title="${esc(aiHint || '按所选原句生成中英文解释')}" ${disabled||pending?'disabled':''}>${pending?'正在解释…':!context?'补充原句并 AI 解释':'AI 解释'}</button><button data-action="edit" type="button" ${disabled?'disabled':''}>手动填写 / 修改</button>${state.view==='review'&&row.entry?`<button data-action="star" type="button" class="${row.entry.starred?'starred':''}" aria-pressed="${row.entry.starred}">${row.entry.starred?'★ 已标记':'☆ 标记'}</button>`:''}${row.entry?'<button data-action="delete" type="button" class="danger">移出</button>':''}</div>
+      <div class="card-actions"><button data-action="speak" type="button" title="用设备英文语音朗读">🔊 发音</button><button data-action="edit" type="button" ${disabled?'disabled':''}>手动填写 / 修改</button>${starButton}${importancePicker}${row.entry?'<button data-action="delete" type="button" class="danger">移出</button>':''}</div>
       ${row.entry?`<p class="source-note">下次复习：${new Date(row.entry.dueAt).toLocaleString('zh-CN')}${row.entry.planDay>0?' · 第 '+row.entry.planDay+' 天':''}</p>`:''}
       ${state.view==='review'?'<div class="review-actions"><button data-rating="again" type="button">不会 · 10 分钟</button><button data-rating="hard" type="button">模糊 · 明天</button><button data-rating="good" type="button">掌握 · 延后复习</button></div>':''}`}
     </article>`;
@@ -548,7 +533,7 @@
     clearTimeout(saveTimer);
     state.words = []; state.book = []; state.selected.clear(); state.contexts.clear();
     state.snapshot = null;
-    editTarget = deleteTarget = contextTarget = null;
+    editTarget = deleteTarget = null;
     articleKey = null;
     document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
     document.querySelectorAll('input, textarea').forEach(input => {
@@ -600,8 +585,6 @@
     $('btnDownload').addEventListener('click',download); $('refreshBook').addEventListener('click',loadBook);
     $('cancelEdit').addEventListener('click',()=>$('editDialog').close()); $('editForm').addEventListener('submit',saveEdit);
     $('confirmDelete').addEventListener('click',deleteWord);
-    $('contextForm').addEventListener('submit',submitContext);
-    $('cancelContext').addEventListener('click',()=>$('contextDialog').close());
     let searchTimer = 0;
     $('query').addEventListener('input', () => {
       clearTimeout(searchTimer);
@@ -627,10 +610,11 @@
       const button=event.target.closest('button'),node=event.target.closest('[data-key]');if(!button||!node||button.disabled)return;
       const row=rows().find(r=>r.key===node.dataset.key);if(!row)return;
       if(button.dataset.rating){review(row,button.dataset.rating);return;}
-      if(button.dataset.action==='ai')explain(row);
+      if(button.dataset.action==='speak')speakWord(row);
       if(button.dataset.action==='edit')openEditor(row);
       if(button.dataset.action==='reveal'){state.revealed.add(row.key);render();}
       if(button.dataset.action==='star')toggleStar(row);
+      if(button.dataset.action==='importance')setImportance(row,Number(button.dataset.level));
       if(button.dataset.action==='delete'){deleteTarget=row;$('deleteDialog').showModal();}
     });
     render();loadBook();loadPlan();

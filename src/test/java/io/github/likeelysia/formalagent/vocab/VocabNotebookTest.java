@@ -95,8 +95,19 @@ class VocabNotebookTest {
         var book=book();var entry=book.save(List.of(word("a bank"))).entries().get(0);
         assertThat(entry.starred()).isFalse();
         assertThat(book.setStarred(entry.id(),true).starred()).isTrue();
-        assertThat(book().list().entries().get(0).starred()).isTrue();
-        assertThat(book.setStarred(entry.id(),false).starred()).isFalse();
+        assertThat(book().list().entries().get(0).importance()).isEqualTo(1);
+        assertThat(book.setImportance(entry.id(),5).importance()).isEqualTo(5);
+        assertThat(book().list().entries().get(0).importance()).isEqualTo(5);
+        assertThatThrownBy(()->book.setImportance(entry.id(),6)).hasMessageContaining("I–V");
+        assertThat(book.setStarred(entry.id(),false).importance()).isZero();
+    }
+    @Test void importanceRequiresStarAndIsClearedWhenUnstarred() {
+        var book=book();var entry=book.save(List.of(word("a bank"))).entries().get(0);
+        assertThatThrownBy(()->book.setImportance(entry.id(),2)).hasMessageContaining("先标星");
+        var starred=book.setStarred(entry.id(),true);
+        assertThat(starred.importance()).isEqualTo(1);
+        assertThat(book.setStarred(entry.id(),true,4).importance()).isEqualTo(4);
+        assertThat(book.setStarred(entry.id(),false,5).importance()).isZero();
     }
     @Test void planLimitsAndDayAssignments() {
         var book=book();var entry=book.save(List.of(word("a bank"))).entries().get(0);
@@ -122,7 +133,7 @@ class VocabNotebookTest {
         Path file=temp.resolve("book.json");
         var w=new VocabService.Word("bank","","银行","a place","","",List.of("bank"),1,
                 List.of("a","b","c","d"),"","bank","FOUND",null);
-        var e=new VocabNotebook.Entry("id",w,1,2,0,0,List.of(),0,0,false);
+        var e=new VocabNotebook.Entry("id",w,1,2,0,0,List.of(),0,0,false,0);
         var root=mapper.createObjectNode();root.putArray("entries").addPOJO(e);
         Files.writeString(file,mapper.writeValueAsString(root));
         var loaded=book().list().entries();
