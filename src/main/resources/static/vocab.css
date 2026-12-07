@@ -19,3 +19,5 @@ dialog{border:1px solid var(--line);border-radius:10px;padding:25px;background:v
 .custom-badge{display:inline-block;font-size:10px;color:#7a5a13;border:1px solid #e7c46a;border-radius:4px;padding:0 5px;background:#fff8e6}
 
 .importance-mark{font-size:11px;color:#8a6d37;border:1px solid #e7c46a;border-radius:4px;padding:0 4px;margin-left:4px;vertical-align:middle}.importance-picker{display:inline-flex;gap:2px;align-items:center;margin-left:2px}.importance-picker button{padding:4px 6px;font-size:11px;min-width:24px}.importance-picker button.active{background:#fff1c2;border-color:#d9a300;color:#735a12;font-weight:700}
+
+.review-direction{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}.review-direction button{padding:5px 9px;font-size:12px}.review-direction button.active{background:#eef4f0;border-color:#3b6b4f;color:#274d3a;font-weight:600}.word-covered{letter-spacing:2px;color:#7b8a82}.meaning-first{margin:10px 0;padding:10px 12px;border:1px dashed #cfd9d2;border-radius:8px;background:#f7faf8}.meaning-first .definition{margin:4px 0}

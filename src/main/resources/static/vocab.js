@@ -7,10 +7,15 @@
   const state = { view: 'article', words: [], book: [], selected: new Set(), contexts: new Map(),
     revealed: new Set(), version: 0, snapshot: null, extractTask: null, importTask: null,
     limit: 40, saving: false, queueing: false, downloading: false, bookLoading: false, bookLoaded: false, serverOffset: 0, importMode: false,
-    planDays: 0, reviewDay: null, dayPage: 1, queuePage: 1, queueDay: 0, queueIds: [] };
+    planDays: 0, reviewDay: null, reviewDirection: 'word', dayPage: 1, queuePage: 1, queueDay: 0, queueIds: [] };
   const searches = {article:{query:'',filter:'all'}, book:{query:'',filter:'all'}, review:{query:'',filter:'all'}};
   let saveTimer, editTarget, deleteTarget;
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  function maskExample(text, word) {
+    if (!text || !word) return text || '';
+    const pattern = String(word).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return text.replace(new RegExp(pattern, 'gi'), '____');
+  }
   const stale = () => state.view === 'article' && !state.importMode && state.snapshot !== $('article').value.trim();
   const now = () => Date.now() + state.serverOffset;
   const status = (message, kind = '') => { if (identityStopped) return; $('status').textContent = message; $('status').className = kind; };
@@ -236,6 +241,8 @@
     const bar = $('dayBar');
     bar.hidden = state.view !== 'review';
     if (bar.hidden) return;
+    document.querySelectorAll('#reviewDirection [data-direction]').forEach(button =>
+      button.classList.toggle('active', button.dataset.direction === state.reviewDirection));
     if (!state.planDays) {
       $('dayButtons').innerHTML = '<button type="button" data-day="all" class="active">全部浏览</button>';
       $('dayPageLabel').textContent = '还没有天数计划';
@@ -505,6 +512,10 @@
   function card(row) {
     const w = row.word, context = contextOf(row), explanation = explanationOf(row);
     const hidden = state.view === 'review' && !state.revealed.has(row.key), disabled = stale();
+    const meaningMode = state.view === 'review' && state.reviewDirection === 'meaning';
+    const answerHidden = hidden;
+    const wordText = meaningMode && answerHidden ? '________' : esc(w.w);
+    const contextText = meaningMode && answerHidden ? maskExample(context, w.w) : context;
     const english = explanation?.en, chinese = explanation?.cn || w.cn;
     const source = explanation?.source || '词典原文';
     const starred = !!row.entry?.starred;
@@ -516,11 +527,13 @@
           `<button type="button" data-action="importance" data-level="${i+1}" class="${importance===i+1?'active':''}" aria-pressed="${importance===i+1}">${label}</button>`).join('')}</span>`
       : '';
     return `<article class="word-card" data-key="${esc(row.key)}">
-      <div class="word-head"><label class="check"><input type="checkbox" data-action="select" aria-label="勾选 ${esc(w.w)}" ${state.selected.has(row.key)?'checked':''} ${disabled?'disabled':''}><h3>${esc(w.w)}</h3>${starred?'<span class="star-mark" aria-label="已标记">★</span>':''}${starred?`<span class="importance-mark" aria-label="重要度 ${importance}">${['I','II','III','IV','V'][importance-1]||'I'}</span>`:''}</label>${!hidden&&w.ph?`<span class="phonetic">/${esc(w.ph)}/</span>`:''}</div>
+      <div class="word-head"><label class="check"><input type="checkbox" data-action="select" aria-label="勾选 ${esc(w.w)}" ${state.selected.has(row.key)?'checked':''} ${disabled?'disabled':''}><h3 class="${meaningMode && answerHidden ? 'word-covered' : ''}">${wordText}</h3>${starred?'<span class="star-mark" aria-label="已标记">★</span>':''}${starred?`<span class="importance-mark" aria-label="重要度 ${importance}">${['I','II','III','IV','V'][importance-1]||'I'}</span>`:''}</label>${!hidden&&w.ph?`<span class="phonetic">/${esc(w.ph)}/</span>`:''}</div>
       <div class="meta">出现 ${w.count || 1} 次${w.lemma?` · 原形关系 ${esc(w.lemma)}`:''}${w.tag?` · <span class="tag">${esc(w.tag)}</span>`:''}${w.customPos?` · <span class="custom-badge">自定义词性：${esc(w.customPos)}</span>`:''}${row.entry?` · 已复习 ${row.entry.reviewCount} 次`:''}</div>
-      <blockquote class="example">${esc(context || '暂无来源原句')}</blockquote>
-      ${(w.examples?.length||0)>1?`<label class="small">来源原句<select class="context-select" data-action="context" aria-label="选择来源原句">${w.examples.map(e=>`<option value="${esc(e)}" ${e===context?'selected':''}>${esc(e)}</option>`).join('')}</select></label>`:''}
-      ${hidden?'<div class="review-hidden">先回想这个词在原句中的意思，再查看答案。</div><button data-action="reveal" type="button">查看释义</button>':`
+      <blockquote class="example">${esc(contextText || '暂无来源原句')}</blockquote>
+      ${!hidden && (w.examples?.length||0)>1?`<label class="small">来源原句<select class="context-select" data-action="context" aria-label="选择来源原句">${w.examples.map(e=>`<option value="${esc(e)}" ${e===context?'selected':''}>${esc(e)}</option>`).join('')}</select></label>`:''}
+      ${hidden ? (meaningMode
+        ? `<div class="meaning-first"><p class="meaning-label">中文辅助</p><p class="definition">${esc(chinese || '暂无中文释义，请查看词典原文。')}</p><p class="source-note">看中文释义，回想英文单词。</p></div><button data-action="reveal" type="button">查看答案</button>`
+        : '<div class="review-hidden">先回想这个词在原句中的意思，再查看答案。</div><button data-action="reveal" type="button">查看释义</button>') : `
       ${$('mode').value==='en'?`<p class="meaning-label">${english?'PLAIN ENGLISH · 本句解释':w.en?'DICTIONARY ENGLISH · 词典释义':'ENGLISH · 待补充'}</p>${english?`<span class="provenance">${esc(source)}${explanation.level==='simple'?' · 简单':''}</span><p class="definition english">${esc(english)}</p>`:w.en?`<span class="provenance">词典原文 · 尚未简化</span><p class="definition english">${esc(w.en)}</p>`:'<p class="missing">词典暂无英文释义，可手动填写。</p>'}`:''}
       <p class="meaning-label">中文辅助</p><span class="provenance">${esc(explanation?.cn?source:'词典原文')}</span><p class="definition">${esc(chinese || '暂无中文释义，可手动填写。')}</p>
       ${!w.cn||!w.en?`<p class="source-note">词典${!w.cn?'缺中文':''}${!w.cn&&!w.en?'、':''}${!w.en?'缺英文':''}${w.lookupStatus==='NOT_FOUND'?' · 未查到完整词条':''}</p>`:''}
@@ -595,6 +608,11 @@
     $('dayButtons').addEventListener('click',event=>{
       const button=event.target.closest('[data-day]'); if(!button)return;
       state.reviewDay=button.dataset.day==='all'?null:Number(button.dataset.day); state.limit=40; render();
+    });
+    $('reviewDirection').addEventListener('click',event=>{
+      const button=event.target.closest('[data-direction]'); if(!button)return;
+      state.reviewDirection=button.dataset.direction;
+      state.revealed.clear(); render();
     });
     $('dayPrev').addEventListener('click',()=>{if(state.dayPage>1){state.dayPage--;render();}});
     $('dayNext').addEventListener('click',()=>{if(state.dayPage<dayPages(state.planDays)){state.dayPage++;render();}});

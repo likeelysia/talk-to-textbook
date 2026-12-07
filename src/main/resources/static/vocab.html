@@ -4,10 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>单词手记 · 灯下</title>
-  <link rel="stylesheet" href="/vocab.css?v=20261130-speech2">
+  <link rel="stylesheet" href="/vocab.css?v=20261207-recall">
   <script src="/vocab-search.js?v=20261116-fuzzy2" defer></script>
   <script src="/vocab-api.js?v=20261113-capacity" defer></script>
-  <script src="/vocab.js?v=20261130-speech2" defer></script>
+  <script src="/vocab.js?v=20261207-recall" defer></script>
 </head>
 <body>
 <main class="desk">
@@ -42,6 +42,11 @@
     </div>
     <p id="searchCount" class="small" role="status" aria-live="polite"></p>
     <div id="dayBar" class="day-bar" hidden>
+      <div class="review-direction" id="reviewDirection" role="group" aria-label="复习方向">
+        <span class="small">复习方向</span>
+        <button type="button" data-direction="word" class="active">看词想义</button>
+        <button type="button" data-direction="meaning">看义想词</button>
+      </div>
       <div id="dayButtons" class="day-buttons"></div>
       <div class="day-pager"><button id="dayPrev" type="button" class="quiet">上一页</button><span id="dayPageLabel" class="small"></span><button id="dayNext" type="button" class="quiet">下一页</button><button id="newPlan" type="button">新建天数计划</button></div>
     </div>
