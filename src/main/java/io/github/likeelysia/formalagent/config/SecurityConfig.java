@@ -85,7 +85,12 @@ public class SecurityConfig {
                 .formLogin(form -> form
                         .loginPage("/login.html")
                         .loginProcessingUrl("/login")
-                        .defaultSuccessUrl("/study.html", true)
+                        .successHandler((request, response, authentication) -> {
+                            boolean admin = authentication.getAuthorities().stream()
+                                    .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+                            response.sendRedirect(request.getContextPath()
+                                    + (admin ? "/admin.html" : "/study.html"));
+                        })
                         .failureUrl("/login.html?error")
                         .permitAll())
                 .logout(logout -> logout

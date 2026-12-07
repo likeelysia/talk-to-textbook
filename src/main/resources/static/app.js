@@ -195,6 +195,8 @@ async function initUserStorage() {
         if (startEpoch !== authEpoch) return false;
         if (!me.authenticated || !me.userId) throw new Error('身份未确认');
         authUserId = me.userId;
+        const adminLink = document.getElementById('adminLink');
+        if (adminLink) adminLink.hidden = me.role !== 'ADMIN';
         webSearchToggle.checked = localStorage.getItem(webSearchStorageKey()) === "1";
         CONV_STORAGE_KEY = 'fa.conversationId.' + authUserId;
         currentConversationId = localStorage.getItem(CONV_STORAGE_KEY);

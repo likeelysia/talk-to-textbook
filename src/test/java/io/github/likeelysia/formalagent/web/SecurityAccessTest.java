@@ -64,7 +64,7 @@ class SecurityAccessTest {
                         .param("username", "pengge")
                         .param("password", "test-password"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrl("/study.html"))
+                .andExpect(redirectedUrl("/admin.html"))
                 .andReturn();
 
         HttpSession session = login.getRequest().getSession(false);
