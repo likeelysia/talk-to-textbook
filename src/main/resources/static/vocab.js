@@ -528,7 +528,7 @@
       : '';
     return `<article class="word-card" data-key="${esc(row.key)}">
       <div class="word-head"><label class="check"><input type="checkbox" data-action="select" aria-label="勾选 ${esc(w.w)}" ${state.selected.has(row.key)?'checked':''} ${disabled?'disabled':''}><h3 class="${meaningMode && answerHidden ? 'word-covered' : ''}">${wordText}</h3>${starred?'<span class="star-mark" aria-label="已标记">★</span>':''}${starred?`<span class="importance-mark" aria-label="重要度 ${importance}">${['I','II','III','IV','V'][importance-1]||'I'}</span>`:''}</label>${!hidden&&w.ph?`<span class="phonetic">/${esc(w.ph)}/</span>`:''}</div>
-      <div class="meta">出现 ${w.count || 1} 次${w.lemma?` · 原形关系 ${esc(w.lemma)}`:''}${w.tag?` · <span class="tag">${esc(w.tag)}</span>`:''}${w.customPos?` · <span class="custom-badge">自定义词性：${esc(w.customPos)}</span>`:''}${row.entry?` · 已复习 ${row.entry.reviewCount} 次`:''}</div>
+      <div class="meta">出现 ${w.count || 1} 次${(!meaningMode || !answerHidden) && w.lemma?` · 原形关系 ${esc(w.lemma)}`:''}${w.tag?` · <span class="tag">${esc(w.tag)}</span>`:''}${w.customPos?` · <span class="custom-badge">自定义词性：${esc(w.customPos)}</span>`:''}${row.entry?` · 已复习 ${row.entry.reviewCount} 次`:''}</div>
       <blockquote class="example">${esc(contextText || '暂无来源原句')}</blockquote>
       ${!hidden && (w.examples?.length||0)>1?`<label class="small">来源原句<select class="context-select" data-action="context" aria-label="选择来源原句">${w.examples.map(e=>`<option value="${esc(e)}" ${e===context?'selected':''}>${esc(e)}</option>`).join('')}</select></label>`:''}
       ${hidden ? (meaningMode
