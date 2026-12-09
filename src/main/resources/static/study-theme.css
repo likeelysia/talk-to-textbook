@@ -129,7 +129,14 @@ button.danger { color: #fff; }
     .contact-btn { margin-top: 4px; padding: 5px 10px; }
 }
 @media (max-width: 860px) {
-    .study-page > header { padding: 22px 18px; }
+    .study-page > header {
+        padding: 10px 14px;
+        min-height: 48px;
+        gap: 8px;
+    }
+    .study-page header h1 { font-size: 20px; letter-spacing: 2px; }
+    .study-page header .sub { display: none; }
+    .brand-mark { width: 24px; height: 24px; }
     .desk-motto { display: none; }
     .study-page > main {
         flex: 1 1 auto;
@@ -138,19 +145,20 @@ button.danger { color: #fff; }
         flex-direction: column;
         grid-template-columns: none;
         grid-template-rows: none;
-        padding: 0 14px 12px;
+        padding: 0 8px 8px;
         gap: 0;
     }
     .convs.card { padding: 15px; gap: 10px; }
     .conv-list { max-height: 160px; }
     .convs .conv-note { margin: 0; padding-top: 8px; }
-    .chat { flex: 1 1 auto; min-height: 0; overflow: hidden; }
-    .desk-heading { padding: 17px; }
-    .desk-heading > span { display: none; }
-    .messages { padding: 16px; }
-    .composer { margin: 0 14px; }
-    .composer input[type=text] { flex-basis: 100%; }
-    .composer button { padding: 10px 12px; font-size: 13px; }
+    .chat { flex: 1 1 auto; min-height: 0; overflow: hidden; border-radius: 12px; }
+    .desk-heading { display: none; }
+    .messages { padding: 12px; gap: 14px; }
+    .composer { margin: 0 8px 8px; gap: 6px; padding-top: 8px; }
+    .composer input[type=text] { flex: 1 1 120px; min-width: 0; }
+    .composer button { padding: 8px 9px; font-size: 13px; }
+    .composer #noteBtn span { display: none; }
+    .web-search-toggle { font-size: 11px; white-space: nowrap; }
     .modal { padding: 12px; }
     .modal-box { padding: 17px; }
     .vocab-page { padding: 16px 12px; }
