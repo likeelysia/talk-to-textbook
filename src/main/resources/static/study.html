@@ -8,11 +8,14 @@
     <link rel="stylesheet" href="/study-images.css?v=20261110-mobile">
     <!-- 公式(KaTeX)+ 样式,和字体一起放在本地,断网也能用 -->
     <link rel="stylesheet" href="/vendor/katex/katex.min.css">
-<link rel="stylesheet" href="/study-theme.css?v=20261103-web-search-sticky">
+<link rel="stylesheet" href="/study-theme.css?v=20261209-drawer">
 </head>
 <body class="study-page">
 
 <header>
+    <button id="mobileMenu" class="mobile-menu" type="button" aria-label="打开侧边栏" aria-controls="mobileDrawer" aria-expanded="false">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </button>
     <div><h1><a class="home-brand" href="/" title="返回灯下首页"><svg class="brand-mark" viewBox="0 0 40 40" fill="none" aria-hidden="true"><path d="M9 26c5-2 8-1 11 2 3-3 6-4 11-2V12c-5-1-8 0-11 3-3-3-6-4-11-3zM20 15v13M6 29c6-2 10-1 14 2 4-3 8-4 14-2M20 4v4" stroke="currentColor" stroke-width="1.4"/></svg>灯下</a></h1><p class="sub">TALK TO TEXTBOOK · 我的学习书桌</p></div>
     <div class="desk-actions">
         <span class="desk-motto">把今天的疑问，变成明天的掌握。</span>
@@ -20,6 +23,13 @@
         <form method="post" action="/logout" class="logout-form"><button type="submit" class="mini">退出</button></form>
     </div>
 </header>
+
+<div id="mobileBackdrop" class="mobile-backdrop" hidden></div>
+<aside id="mobileDrawer" class="mobile-drawer" hidden aria-label="学习侧边栏">
+    <div class="drawer-head"><strong>灯下</strong><button id="closeDrawer" type="button" class="mini">关闭</button></div>
+    <div id="drawerContent" class="drawer-content"></div>
+</aside>
+
 
 <main>
     <!-- ==================== 会话栏 ==================== -->
@@ -179,6 +189,6 @@
 <script src="/study-images.js?v=20261110-mobile"></script>
 <script src="/vendor/katex/katex.min.js"></script>
 <script src="/vendor/marked.min.js"></script>
-<script src="/app.js?v=20261207-adminlink"></script>
+<script src="/app.js?v=20261209-drawer"></script>
 </body>
 </html>

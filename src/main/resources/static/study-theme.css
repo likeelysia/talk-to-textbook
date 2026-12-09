@@ -169,3 +169,21 @@ button.danger { color: #fff; }
 .study-page .mem-item > .mini:hover { color: #fff; }
 .study-page .conv-share { display: inline-flex; align-items: center; }
 .study-page .conv-item:focus-within .conv-tools { display: flex; }
+
+/* 移动端侧边抽屉：左上角按钮控制 */
+.mobile-menu{display:none;align-items:center;justify-content:center;width:40px;height:40px;padding:0;border:1px solid var(--line);border-radius:10px;background:#fff;color:#243c30;cursor:pointer}
+.mobile-backdrop{position:fixed;inset:0;z-index:55;background:rgba(24,32,26,.38)}
+.mobile-backdrop[hidden]{display:none}
+.mobile-drawer{position:fixed;inset:0 auto 0 0;z-index:60;width:min(86vw,360px);max-width:100%;display:flex;flex-direction:column;background:#f7f5ef;box-shadow:18px 0 50px rgba(24,32,26,.22)}
+.mobile-drawer[hidden]{display:none}
+.drawer-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:16px 16px 8px;flex:0 0 auto}
+.drawer-head strong{font:20px 'SimSun',serif;letter-spacing:2px}
+.drawer-content{flex:1;min-height:0;overflow-y:auto;padding:6px 12px 20px;display:flex;flex-direction:column;gap:12px}
+.mobile-drawer .convs,.mobile-drawer .side{width:100%;max-width:none;margin:0}
+.mobile-drawer .convs.card{padding:14px 12px}
+.mobile-drawer .side .card{padding:14px 12px}
+@media(max-width:860px){.study-page > header{position:relative;justify-content:flex-start;align-items:center;gap:10px}.mobile-menu{display:inline-flex;flex:0 0 auto}.study-page > main > .convs,.study-page > main > .side{display:none}.study-page .desk-actions{margin-left:auto}.study-page .desk-motto{display:none}}
+
+
+.mobile-drawer .side{flex-direction:column}.mobile-drawer .side > .card{flex:0 0 auto}
+

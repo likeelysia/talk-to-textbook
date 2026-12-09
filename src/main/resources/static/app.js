@@ -1840,5 +1840,56 @@ window.addEventListener('storage', (event) => {
             }).catch(() => bumpAuthEpoch(true));
     }
 });
+(function setupMobileDrawer() {
+    const drawer = document.getElementById('mobileDrawer');
+    const backdrop = document.getElementById('mobileBackdrop');
+    const content = document.getElementById('drawerContent');
+    const menu = document.getElementById('mobileMenu');
+    const close = document.getElementById('closeDrawer');
+    const main = document.querySelector('main');
+    const convs = main && main.querySelector('aside.convs');
+    const side = main && main.querySelector('aside.side');
+    const chat = main && main.querySelector('section.chat');
+    if (!drawer || !backdrop || !content || !menu || !main || !convs || !side || !chat) return;
+    const media = window.matchMedia('(max-width: 860px)');
+    let open = false;
+
+    function setOpen(next) {
+        if (!media.matches) next = false;
+        open = next;
+        drawer.hidden = !open;
+        backdrop.hidden = !open;
+        document.body.classList.toggle('drawer-open', open);
+        menu.setAttribute('aria-expanded', String(open));
+        if (open) close.focus();
+    }
+
+    function syncLayout() {
+        if (media.matches) {
+            if (!content.contains(convs)) content.append(convs, side);
+        } else {
+            if (content.contains(convs)) {
+                main.insertBefore(convs, chat);
+                main.insertBefore(side, chat.nextSibling);
+            }
+            setOpen(false);
+        }
+    }
+
+    menu.addEventListener('click', () => setOpen(!open));
+    close.addEventListener('click', () => setOpen(false));
+    backdrop.addEventListener('click', () => setOpen(false));
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && open) setOpen(false);
+    });
+    // 点新建/记忆/笔记本/对话/外链后自动收起抽屉。
+    content.addEventListener('click', event => {
+        if (event.target.closest('a, button, .conv-item')) setOpen(false);
+    });
+    if (typeof media.addEventListener === 'function') media.addEventListener('change', syncLayout);
+    else media.addListener(syncLayout);
+    syncLayout();
+})();
+
 loadKnowledge();
 initUserStorage().then(ok => { if (ok) initConversations(); else bumpAuthEpoch(true); });
