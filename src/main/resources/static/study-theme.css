@@ -131,11 +131,20 @@ button.danger { color: #fff; }
 @media (max-width: 860px) {
     .study-page > header { padding: 22px 18px; }
     .desk-motto { display: none; }
-    .study-page > main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; padding: 0 14px 22px; gap: 14px; }
+    .study-page > main {
+        flex: 1 1 auto;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        grid-template-columns: none;
+        grid-template-rows: none;
+        padding: 0 14px 12px;
+        gap: 0;
+    }
     .convs.card { padding: 15px; gap: 10px; }
     .conv-list { max-height: 160px; }
     .convs .conv-note { margin: 0; padding-top: 8px; }
-    .chat { min-height: 65vh; }
+    .chat { flex: 1 1 auto; min-height: 0; overflow: hidden; }
     .desk-heading { padding: 17px; }
     .desk-heading > span { display: none; }
     .messages { padding: 16px; }

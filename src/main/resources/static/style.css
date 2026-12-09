@@ -376,14 +376,33 @@ body.contact-page {
 button.danger { background: var(--error); }
 button.danger:hover { background: #b93b36; }
 
-/* ---------------- 窄屏:改回“整页滚动” ----------------
-   三栏堆成一列,100vh 装不下 —— 这里把文件开头的“应用外壳”撤掉。
-   放文件末尾是故意的:同为 .messages/.chat 的选择器,后面的才能盖住前面的。*/
+/* ---------------- 窄屏:固定应用外壳,只让消息区滚动 ----------------
+   手机上没有桌面三栏,整页也不该跟着滚:
+   header / 图片预览 / 输入栏钉住,只有 .messages 内部滚动。*/
 @media (max-width: 860px) {
-    html, body { height: auto; }
-    body:not(.contact-page) { overflow: visible; display: block; }
-    .chat { min-height: 60vh; }
-    .messages { max-height: 62vh; }
+    html, body { height: 100%; height: 100dvh; overflow: hidden; }
+    body.contact-page { height: auto; overflow: visible; }
+    body:not(.contact-page) { display: flex; flex-direction: column; overflow: hidden; }
+    header { flex: 0 0 auto; }
+    main {
+        flex: 1 1 auto;
+        min-height: 0;
+        width: 100%;
+        margin: 0;
+        padding: 0 12px 12px;
+        display: flex;
+        flex-direction: column;
+    }
+    .chat { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+    .messages {
+        flex: 1 1 auto;
+        min-height: 0;
+        max-height: none;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+    }
+    .composer, .previews { flex: 0 0 auto; }
 }
 
 /* ---------------- 📝 存笔记 / 📒 笔记本 ---------------- */
