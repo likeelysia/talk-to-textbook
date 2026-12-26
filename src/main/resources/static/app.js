@@ -62,12 +62,12 @@ let generating = false;
 let streamCtrl = null;
 let activeUserOp = null;
 function beginUserOp() {
-    const op = { epoch: authEpoch, id: Symbol('user-op') };
+    const op = { epoch: authEpoch, navigation };
     activeUserOp = op;
     return op;
 }
 function opAlive(op) {
-    return op && activeUserOp === op && op.epoch === authEpoch && identityReady;
+    return op && activeUserOp === op && op.epoch === authEpoch && op.navigation === navigation && identityReady;
 }
 
 /* ---------------- 通用对话框(重命名 / 删除确认) ----------------
@@ -96,6 +96,8 @@ let uiSettle = null;
 function uiDialog({ title, text = '', input = null, okText = '确定', danger = false }) {
     uiTitleEl.textContent = title;
     uiTextEl.textContent = text;
+    uiTextEl.style.overflowY = 'auto';
+    uiTextEl.style.overflowWrap = 'anywhere';
     uiTextEl.hidden = !text;
     uiInputEl.hidden = input === null;
     uiInputEl.value = input ?? '';
@@ -128,6 +130,9 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !uiModal
 /** 当前会话 id:存在 localStorage,刷新页面还停在原来那个框 */
 let CONV_STORAGE_KEY = 'fa.conversationId';
 let currentConversationId = null;
+// 三个序号分别保护用户选择、侧栏刷新、正文重绘。A → B → A 时仅比较 id 不够。
+let navigation = 0, listRequest = 0, threadRequest = 0;
+let threadReady = false;
 let authEpoch = 0;
 let authUserId = null;
 let identityReady = false;
@@ -139,7 +144,7 @@ class IdentityChangedError extends Error {
 function clearPrivateDom() {
     clearPicked();
     for (const id of ['messages','convList','kb','thumbs','question',
-        'coreText','memList','noteList','noteDetail']) {
+        'coreText','memList','memScope','memScopeHint','noteList','noteDetail']) {
         const el = document.getElementById(id);
         if (el) {
             if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') el.value = '';
@@ -162,6 +167,8 @@ function clearPrivateDom() {
 
 function bumpAuthEpoch(redirect = false) {
     authEpoch++;
+    navigation++;
+    threadReady = false;
     identityReady = false;
     authUserId = null;
     webSearchToggle.checked = false;
@@ -219,7 +226,7 @@ let noteSelectMode = false;          // 是否正处在「勾选提问」模式
 let noteSelected = new Set();        // 勾中的消息下标(只可能是 role=user 的)
 let noteSavedThisRound = false;      // 这一轮勾选里已经保存过了吗(决定退出时要不要问)
 
-const GREETING = '你好!我是教材问答助手。直接提问,或者上传题目图片(一次最多 10 张)—— 我会自己去知识库里查资料,再回答你。每个对话各自独立记忆,想另起一个话题就点左上角「＋ 新建」。';
+const GREETING = '你好!我是教材问答助手。直接提问,或者上传题目图片(一次最多 10 张)—— 我会自己去知识库里查资料,再回答你。新对话默认独立记忆,想另起一个话题就点左上角「＋ 新建」。';
 
 /* ---------------- 小工具 ---------------- */
 
@@ -272,7 +279,7 @@ function setHint(text) {
 /** 生成中:藏起"提问"、亮出"停止",防止重复提交。 */
 function setStreaming(on) {
     generating = on;
-    sendBtn.disabled = on || imageProcessing > 0 || !identityReady;
+    sendBtn.disabled = on || imageProcessing > 0 || !identityReady || !threadReady;
     stopBtn.hidden = !on;
 }
 
@@ -521,7 +528,7 @@ async function addFiles(list) {
         renderPreviews();
     } finally {
         imageProcessing--;
-        sendBtn.disabled = !identityReady || generating || imageProcessing > 0;
+        sendBtn.disabled = !identityReady || !threadReady || generating || imageProcessing > 0;
     }
 }
 
@@ -656,34 +663,38 @@ async function apiJson(url, options) {
     const res = await authFetch(url, options);
     if (!res.ok) throw new Error(await readError(res));
     const data = await res.json();
-    if (res.__authEpoch !== authEpoch) throw new IdentityChangedError();
+    if (identityCheckTask) await identityCheckTask;
+    if (res.__authEpoch !== authEpoch || !identityReady) throw new IdentityChangedError();
     return data;
 }
 
-/** 拉会话列表;preferredId 不存在(比如删掉了)就回落到默认会话。 */
-async function loadConversations(preferredId) {
-    let data;
+/** 刷新侧栏只更新列表，切换正文统一由 switchConversation 完成。 */
+async function loadConversations() {
+    const nav = navigation, request = ++listRequest;
+    const valid = () => nav === navigation && request === listRequest && identityReady;
     try {
-        data = await apiJson('/api/conversations');
+        const data = await apiJson('/api/conversations');
+        if (!valid()) return;
+        defaultConversationId = data.defaultId || 'default';
+        const convs = data.conversations || [];
+        renderConversationList(convs, data.memoryRoots || {});
+        return convs;
     } catch (e) {
-        if (e instanceof IdentityChangedError) return;
+        if (!valid() || e instanceof IdentityChangedError) return;
         convListEl.textContent = '加载失败:' + e.message;
-        return;
     }
-    const convs = data.conversations || [];
-    defaultConversationId = data.defaultId || 'default';
-
-    const want = preferredId || currentConversationId;
-    currentConversationId = convs.some(c => c.id === want) ? want : defaultConversationId;
-    localStorage.setItem(CONV_STORAGE_KEY, currentConversationId);
-
-    renderConversationList(convs);
 }
 
-function renderConversationList(convs) {
+function renderConversationList(convs, roots) {
+    const sizes = new Map();
+    for (const c of convs) {
+        const root = roots[c.id] || c.scopeId || c.id;
+        sizes.set(root, (sizes.get(root) || 0) + 1);
+    }
     convListEl.innerHTML = '';
     convs.forEach(c => {
         const item = document.createElement('div');
+        item.dataset.conversationId = c.id;
         item.className = 'conv-item' + (c.id === currentConversationId ? ' active' : '');
 
         // 用 textContent 而不是 innerHTML —— 标题是用户自己输入的,不能当 HTML 解析(XSS)
@@ -716,11 +727,12 @@ function renderConversationList(convs) {
         }
 
         const badge = [];
-        if (c.scopeId && c.scopeId !== c.id) {         // 长期记忆正和别的对话共用
+        const root = roots[c.id] || c.scopeId || c.id;
+        if (sizes.get(root) > 1 || root !== c.id) {         // 长期记忆正和别的对话共用
             const share = document.createElement('span');
             share.className = 'conv-share';
             setDeskIcon(share, 'link', '共用长期记忆');
-            share.title = '长期记忆和「' + c.scopeId + '」共用';
+            share.title = sizes.get(root) > 1 ? '共 ' + sizes.get(root) + ' 个对话使用这份记忆' : '使用已删除对话的记忆';
             badge.push(share);
         }
         item.append(title, ...badge, tools);
@@ -728,14 +740,32 @@ function renderConversationList(convs) {
     });
 }
 
-/** 切到另一个对话:先记住,再把它的聊天记录画出来。 */
-async function switchConversation(id) {
-    if (noteSelectMode) await exitNoteSelect(false);   // 切对话也算"退出勾选",没保存会问一句
-    if (id === currentConversationId) return;
+/** 每次切换先移除旧正文和勾选，迟到的成功响应和报错都不能改动新页面。 */
+async function switchConversation(id, refreshList = true) {
+    if (!identityReady || !id || (id === currentConversationId && threadReady && !noteSelectMode)) return;
+    const nav = ++navigation;
+    if (noteSelectMode) {
+        noteSelectMode = false;
+        noteSelected.clear();
+        noteSavedThisRound = false;
+        renderNoteButton();
+    }
+    if (streamCtrl) streamCtrl.abort();
+    streamCtrl = null;
+    activeUserOp = null;
     currentConversationId = id;
+    threadReady = false;
+    setStreaming(false);
     localStorage.setItem(CONV_STORAGE_KEY, id);
-    await loadConversations(id);
+    messagesEl.textContent = '加载中…';
+    document.getElementById('memoryLabel').textContent = '记忆';
+    for (const row of convListEl.querySelectorAll('.conv-item')) {
+        row.classList.toggle('active', row.dataset.conversationId === id);
+    }
+    if (!memoryModal.hidden) closeMemory();
+    if (refreshList) loadConversations();
     await loadThread(id);
+    return nav === navigation && threadReady;
 }
 
 function renderStoredMessage(m, index) {
@@ -749,17 +779,25 @@ function renderStoredMessage(m, index) {
 
 /** 读某个对话的历史,画进消息区(空对话就显示欢迎语)。 */
 async function loadThread(id) {
+    if (id !== currentConversationId || !identityReady) return false;
+    const nav = navigation, request = ++threadRequest;
+    const valid = () => nav === navigation && request === threadRequest && id === currentConversationId && identityReady;
+    threadReady = false;
+    sendBtn.disabled = true;
     let conv;
     try {
         conv = await apiJson('/api/conversations/' + encodeURIComponent(id));
+        if (!valid()) return false;
+        if (conv.id !== id) throw new Error('会话编号不一致，请重新选择对话');
     } catch (e) {
-        if (e instanceof IdentityChangedError) return;
-        if (e instanceof IdentityChangedError) return;
+        if (!valid() || e instanceof IdentityChangedError) return false;
         messagesEl.innerHTML = '';
         addBubble('bot error', '聊天记录读不出来:' + escapeHtml(e.message));
-        return;
+        await fallBackToDefaultConversation(e);
+        return false;
     }
-
+    threadReady = true;
+    sendBtn.disabled = generating || imageProcessing > 0;
     messagesEl.innerHTML = '';
     const msgs = conv.messages || [];
     if (!msgs.length) {
@@ -767,21 +805,20 @@ async function loadThread(id) {
     } else {
         msgs.forEach((m, i) => renderStoredMessage(m, i));
     }
-    loadMemoryCount();                 // 顺手把这个对话“记住了几条”刷到按钮上
+    loadMemoryCount();
+    return true;
 }
 
 async function newConversation() {
+    const nav = navigation;
     try {
         const created = await apiJson('/api/conversations', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({})
         });
-        currentConversationId = created.id;
-        localStorage.setItem(CONV_STORAGE_KEY, created.id);
-        await loadConversations(created.id);
-        await loadThread(created.id);
-        questionEl.focus();
+        if (nav !== navigation) { loadConversations(); return; }
+        if (await switchConversation(created.id)) questionEl.focus();
     } catch (e) {
         if (e instanceof IdentityChangedError) return;
         window.alert('新建对话失败:' + e.message);
@@ -803,7 +840,7 @@ async function renameConversation(conv) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ title: name })
         });
-        await loadConversations(conv.id);
+        await loadConversations();
     } catch (e) {
         if (e instanceof IdentityChangedError) return;
         window.alert('重命名失败:' + e.message);
@@ -821,10 +858,10 @@ async function deleteConversation(conv) {
     try {
         await apiJson('/api/conversations/' + encodeURIComponent(conv.id), { method: 'DELETE' });
         if (conv.id === currentConversationId) {
-            currentConversationId = defaultConversationId;
+            await switchConversation(defaultConversationId);
+        } else {
+            await loadConversations();
         }
-        await loadConversations(currentConversationId);
-        await loadThread(currentConversationId);
     } catch (e) {
         if (e instanceof IdentityChangedError) return;
         window.alert('删除失败:' + e.message);
@@ -835,8 +872,11 @@ newConvBtn.addEventListener('click', newConversation);
 
 /** 首次进页面:先拿列表(决定停在哪个对话),再画它的记录。 */
 async function initConversations() {
-    await loadConversations();
-    await loadThread(currentConversationId);
+    const nav = navigation;
+    const convs = await loadConversations();
+    if (nav !== navigation || !identityReady) return;
+    const id = convs && !convs.some(c => c.id === currentConversationId) ? defaultConversationId : currentConversationId;
+    await switchConversation(id || defaultConversationId, false);
 }
 
 /* ---------------- 提问 ---------------- */
@@ -850,6 +890,7 @@ function bubbleThumbsHtml() {
 
 formEl.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (!threadReady) { setHint('请先加载对话再提问'); return; }
     if (noteSelectMode) { setHint('先退出「存笔记」模式,再提问'); return; }
     if (imageProcessing > 0) { setHint('图片还在处理中，请稍候再发送'); return; }
     if (generating || streamCtrl) return;               // 正在生成,别叠着发
@@ -878,7 +919,7 @@ formEl.addEventListener('submit', async (e) => {
             await answerByStream(question, webSearch);
         }
     } finally {
-        if (opAlive(submitOp)) loadConversations(currentConversationId);      // 首条提问会自动改标题,刷新一下列表
+        if (opAlive(submitOp)) loadConversations();      // 首条提问会自动改标题,刷新一下列表
     }
 });
 
@@ -914,6 +955,7 @@ async function readSse(body, onEvent) {
     let buf = '';
     for (;;) {
         const { value, done } = await reader.read();
+        if (identityCheckTask) await identityCheckTask;
         if (done) break;
         buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
         let idx;
@@ -1016,6 +1058,7 @@ async function answerByStream(question, webSearch) {
         if (!res.ok) throw new Error(await readError(res));
 
         await readSse(res.body, (name, data) => {
+            if (!opAlive(op)) return;
             switch (name) {
                 case 'delta':
                     answerText += (data.text || '');
@@ -1045,6 +1088,7 @@ async function answerByStream(question, webSearch) {
             scrollToBottom();
         });
 
+        if (!opAlive(op)) return;
         if (failure) throw failure;
         cancelRender();                             // 别让迟到的重画盖掉终稿
 
@@ -1092,6 +1136,7 @@ async function answerByText(question, webSearch) {
     setStreaming(true);
     try {
         const result = await askText(question, webSearch);
+        if (!opAlive(op)) return;
         bubble.className = 'bubble bot';
         bubble.innerHTML = renderAnswer(result);
     } catch (err) {
@@ -1145,9 +1190,7 @@ async function answerByImages(filesToSend, question) {
 /** 会话在后端被删了(比如另一个标签页删的)-> 悄悄回落到默认对话,别让人卡死。 */
 async function fallBackToDefaultConversation(err) {
     if (!String(err && err.message).includes('会话不存在')) return;
-    currentConversationId = defaultConversationId;
-    localStorage.setItem(CONV_STORAGE_KEY, currentConversationId);
-    await loadConversations(currentConversationId);
+    if (currentConversationId !== defaultConversationId) await switchConversation(defaultConversationId);
 }
 
 stopBtn.addEventListener('click', () => {
@@ -1311,7 +1354,8 @@ async function askImages(files, question) {
     const res = await authFetch('/api/agent', { method: 'POST', body: fd });
     if (!res.ok) throw new Error(await readError(res));
     const data = await res.json();
-    if (res.__authEpoch !== authEpoch) throw new IdentityChangedError();
+    if (identityCheckTask) await identityCheckTask;
+    if (res.__authEpoch !== authEpoch || !identityReady) throw new IdentityChangedError();
     return data;
 }
 
@@ -1320,7 +1364,7 @@ async function askImages(files, question) {
 async function loadKnowledge() {
     const box = document.getElementById('kb');
     try {
-        const data = await (await authFetch('/api/knowledge?sample=5')).json();
+        const data = await apiJson('/api/knowledge?sample=5');
         const sources = (data.sources || []).map(escapeHtml).join('、') || '(空)';
         const sample = (data.sample || []).map(s => `<li>${escapeHtml(s)}</li>`).join('');
         box.innerHTML = `<div class="stat"><b>${data.count}</b> 条知识点</div>
@@ -1451,10 +1495,13 @@ function formatTime(ms) {
 
 /** 按钮上那个条数:加载失败也不打扰用户,静静退成不带数字的样子。 */
 async function loadMemoryCount() {
+    const nav = navigation;
     try {
         const data = await apiJson('/api/memory?' + memQuery());
+        if (nav !== navigation) return;
         document.getElementById('memoryLabel').textContent = `记忆（${data.count || 0}）`;
     } catch {
+        if (nav !== navigation) return;
         document.getElementById('memoryLabel').textContent = '记忆';
     }
 }
@@ -1518,14 +1565,16 @@ function renderMemories(list) {
 }
 
 async function loadMemories() {
+    const nav = navigation;
     memListEl.textContent = '加载中…';
     try {
         const data = await apiJson('/api/memory?' + memQuery());
+        if (nav !== navigation) return;
         renderMemories(data.memories || []);
         document.getElementById('memoryLabel').textContent = `记忆（${data.count || 0}）`;
         if (memSummaryEl) memSummaryEl.textContent = data.count
             ? `当前对话已保存 ${data.count} 条记忆`
-            : '当前对话还没有保存的记忆；记忆按对话独立，切换对话后再看。';
+            : '当前对话还没有保存的记忆。';
     } catch (e) {
         if (e instanceof IdentityChangedError) return;
         memListEl.textContent = '读不出来:' + e.message;
@@ -1592,52 +1641,54 @@ async function deleteMemory(m) {
  * 共享 = 指向同一份存档(不做复制同步),所以那边加一条、这边立刻也能看到;
  * 拆开时只是改指向,已共享的那份留在原处(不会把别人的记忆搬走)。
  */
+let groupRequest = 0;
+function groupNames(group) {
+    return group.members.map(m => '「' + (m.title || m.id) + '」').join('、');
+}
+
 async function loadMemoryScope() {
-    let data;
+    const me = currentConversationId, nav = navigation, request = ++groupRequest;
+    const valid = () => request === groupRequest && nav === navigation && identityReady;
+    memScopeEl.disabled = memForgetBtn.disabled = true;
+    memScopeEl.replaceChildren();
+    memScopeHintEl.textContent = '正在核对共享范围…';
     try {
-        data = await apiJson('/api/conversations');
+        const [data, group] = await Promise.all([
+            apiJson('/api/conversations'),
+            apiJson('/api/memory/group?conversationId=' + encodeURIComponent(me))
+        ]);
+        if (!valid()) return;
+        const root = group.scopeId;
+        const shared = group.members.length > 1;
+        const source = root === me && shared;
+        const joined = root !== me;
+        const ownLabel = source ? '本对话提供共享记忆' : joined ? '仅解除共享，恢复独立记忆' : '独立记忆';
+        memScopeEl.add(new Option(ownLabel, ''));
+        for (const c of data.conversations || []) {
+            if (c.id === me || (c.id !== root && group.members.some(m => m.id === c.id))) continue;
+            memScopeEl.add(new Option('和「' + (c.title || c.id) + '」共用', c.id));
+        }
+        if (joined && !Array.from(memScopeEl.options).some(o => o.value === root)) {
+            memScopeEl.add(new Option('沿用已删除对话的记忆', root));
+        }
+        memScopeEl.value = joined ? root : '';
+        const names = groupNames(group);
+        memScopeHintEl.textContent = shared
+            ? '共 ' + group.members.length + ' 个对话使用同一份记忆。' + names + '。修改和删除会影响所有成员。'
+            : joined ? '仅此对话仍使用原共享记忆。' : '本对话的记忆独立保存。';
+        if (source) {
+            memScopeHintEl.append(' 如只想解除共享，请切到加入共享的对话，选择「仅解除共享」。');
+        }
+        memForgetBtn.textContent = shared ? '清空整组记忆' : '忘掉全部';
+        memScopeEl.disabled = memForgetBtn.disabled = false;
     } catch (e) {
-        if (e instanceof IdentityChangedError) return;
-        memScopeEl.innerHTML = '';
-        memScopeHintEl.textContent = '读不到会话列表:' + e.message;
-        return;
+        if (valid() && !(e instanceof IdentityChangedError)) memScopeHintEl.textContent = '无法核对共享范围，已暂停清空。' + e.message;
     }
-
-    const me = currentConversationId;
-    const convs = data.conversations || [];
-    const mine = convs.find(c => c.id === me);
-    const scope = (mine && mine.scopeId) || me;
-
-    memScopeEl.innerHTML = '';
-    const own = document.createElement('option');
-    own.value = '';
-    own.textContent = '只属于这个对话(独立记忆)';
-    memScopeEl.appendChild(own);
-
-    convs.forEach(c => {
-        if (c.id === me) return;
-        const opt = document.createElement('option');
-        opt.value = c.id;
-        opt.textContent = '和「' + (c.title || c.id) + '」共用';
-        memScopeEl.appendChild(opt);
-    });
-
-    // 指向的那个对话被删了 → 下拉里没这一项,补一个(否则会看着像是“自己恢复独立了”)
-    if (scope !== me && !Array.from(memScopeEl.options).some(o => o.value === scope)) {
-        const ghost = document.createElement('option');
-        ghost.value = scope;
-        ghost.textContent = '和已被删掉的「' + scope + '」共用';
-        memScopeEl.appendChild(ghost);
-    }
-    memScopeEl.value = scope === me ? '' : scope;
-
-    memScopeHintEl.textContent = scope === me
-        ? '这个对话的记忆只属于它自己。想两个话题共用记忆(比如“物理”和“物理作业”),选一个对话共用即可。'
-        : '这份记忆和那个对话是同一份(不是复制)—— 两边加一条、删一条,互相都看得到。';
 }
 
 memScopeEl.addEventListener('change', async () => {
     const target = memScopeEl.value;
+    memScopeEl.disabled = memForgetBtn.disabled = true;
     try {
         await apiJson('/api/conversations/' + encodeURIComponent(currentConversationId) + '/memory-scope', {
             method: 'PUT',
@@ -1655,6 +1706,7 @@ memScopeEl.addEventListener('change', async () => {
 });
 
 function openMemory() {
+    if (!threadReady) { setHint('请先加载对话'); return; }
     memoryModal.hidden = false;
     memTextEl.focus();
     loadMemories();
@@ -1689,13 +1741,28 @@ memExportBtn.addEventListener('click', () => {
 });
 
 memForgetBtn.addEventListener('click', async () => {
-    if (!window.confirm('忘掉这个对话记住的全部事情?删了就真没了。')) return;
+    const nav = navigation, me = currentConversationId;
+    const valid = () => nav === navigation && identityReady && !memoryModal.hidden;
+    memForgetBtn.disabled = memScopeEl.disabled = true;
     try {
-        await apiJson('/api/memory?' + memQuery(), { method: 'DELETE' });
-        await loadMemories();
+        const query = 'conversationId=' + encodeURIComponent(me);
+        const group = await apiJson('/api/memory/group?' + query);
+        if (!valid()) return;
+        const shared = group.members.length > 1;
+        const ok = await uiDialog({
+            title: shared ? '确认清空整组记忆？' : '确认清空记忆？',
+            text: '将清空 ' + group.members.length + ' 个对话使用的长期记忆。' + groupNames(group)
+                 + '。聊天记录保留，已清空的记忆无法撤销。' + (shared ? '若只想解除共享，请取消。' : ''),
+            okText: shared ? '确认清空整组' : '确认清空',
+            danger: true
+        });
+        if (!ok || !valid()) return;
+        await apiJson('/api/memory?' + query + '&confirmation=' + encodeURIComponent(group.confirmation), { method: 'DELETE' });
+        if (valid()) await loadMemories();
     } catch (e) {
-        if (e instanceof IdentityChangedError) return;
-        window.alert('没清掉:' + e.message);
+        if (valid() && !(e instanceof IdentityChangedError)) window.alert('未清空。' + e.message);
+    } finally {
+        if (valid()) await loadMemoryScope();
     }
 });
 
@@ -1778,11 +1845,12 @@ function renderNoteButton() {
 
 async function toggleNoteSelect() {
     if (noteSelectMode) { await exitNoteSelect(true); return; }
-    if (streamCtrl) { setHint('等这次回答生成完,再存笔记'); return; }
+    if (!threadReady) return;
+    if (generating || streamCtrl) { setHint('等这次回答生成完,再存笔记'); return; }
     noteSelectMode = true;
     noteSelected = new Set();
     noteSavedThisRound = false;
-    await loadThread(currentConversationId);      // 从服务端重画 → 消息下标绝对准确
+    if (!await loadThread(currentConversationId) || !noteSelectMode) return;
     renderNoteButton();
     setHint('勾选你想存下来的提问,再点「保存」;再点「存笔记」= 退出');
 }
@@ -1794,13 +1862,16 @@ async function toggleNoteSelect() {
  */
 async function exitNoteSelect(askWhenDirty) {
     if (!noteSelectMode) return;
+    const nav = navigation;
     if (askWhenDirty && noteSelected.size > 0 && !noteSavedThisRound) {
         const save = await uiDialog({
             title: '还没保存',
             text: `你还勾着 ${noteSelected.size} 个问题没有保存。点「确定」存进笔记本;点「取消」= 不保存退出。`,
             okText: '保存'
         });
+        if (nav !== navigation) return;
         if (save) await saveNotes();
+        if (nav !== navigation) return;
     }
     noteSelectMode = false;
     noteSelected = new Set();
@@ -1810,6 +1881,8 @@ async function exitNoteSelect(askWhenDirty) {
 }
 
 async function saveNotes() {
+    if (!noteSelectMode || !threadReady) return;
+    const nav = navigation;
     const indexes = Array.from(noteSelected).sort((a, b) => a - b);
     if (!indexes.length) return;
     try {
@@ -1818,6 +1891,7 @@ async function saveNotes() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ conversationId: currentConversationId, indexes })
         });
+        if (nav !== navigation || !noteSelectMode) return;
         noteSavedThisRound = true;
         setHint(`已存入笔记本 ${res.savedCount} 条`
             + (res.skippedCount ? `(跳过重复 ${res.skippedCount} 条)` : ''));
@@ -1920,7 +1994,11 @@ async function deleteNoteById(id) {
 }
 
 noteBtn.addEventListener('click', toggleNoteSelect);
-noteSaveBtn.addEventListener('click', async () => { await saveNotes(); await exitNoteSelect(false); });
+noteSaveBtn.addEventListener('click', async () => {
+    const nav = navigation;
+    await saveNotes();
+    if (nav === navigation) await exitNoteSelect(false);
+});
 openNotebookBtn.addEventListener('click', openNotebook);
 closeNotebookBtn.addEventListener('click', closeNotebook);
 notebookModal.addEventListener('click', (e) => { if (e.target === notebookModal) closeNotebook(); });
@@ -1967,7 +2045,19 @@ function recheckIdentity() {
 }
 window.addEventListener('pageshow', (event) => {
     if (!identityReady) return;
-    if (event.persisted || document.visibilityState === 'visible') {
+    if (event.persisted) {
+        // 从浏览器前进后退缓存恢复时，先隐藏旧页面。普通相册返回仍保留草稿和选图。
+        const epoch = authEpoch;
+        const checking = recheckIdentity();
+        identityReady = false;
+        document.body.hidden = true;
+        checking.then(ok => {
+            if (!ok || epoch !== authEpoch) return;
+            identityReady = true;
+            document.body.hidden = false;
+            sendBtn.disabled = !threadReady || generating || imageProcessing > 0;
+        });
+    } else if (document.visibilityState === 'visible') {
         recheckIdentity();
     }
 });
@@ -2042,5 +2132,4 @@ window.addEventListener('storage', (event) => {
     syncLayout();
 })();
 
-loadKnowledge();
-initUserStorage().then(ok => { if (ok) initConversations(); else bumpAuthEpoch(true); });
+initUserStorage().then(ok => { if (ok) { loadKnowledge(); initConversations(); } else bumpAuthEpoch(true); });

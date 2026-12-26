@@ -89,15 +89,28 @@ public class AgentStreamController {
                 : users.of(currentUser.id(auth)).conversations();
         String conversationId = conversations.requireExisting(req.conversationId());
         String owner = currentUser == null ? null : currentUser.id(auth);
-        if (usage != null && owner != null) usage.check(owner, currentUser.admin(auth), 1);
 
         SseEmitter emitter = newEmitter();
         AtomicBoolean cancelled = new AtomicBoolean(false);
-        emitter.onCompletion(() -> cancelled.set(true));
-        emitter.onTimeout(() -> cancelled.set(true));
-        emitter.onError(error -> cancelled.set(true));
-        streams.start(emitter, out -> pipe(assistant, out, conversationId, req.question(), owner, cancelled, req.webSearch()),
-                () -> cancelled.set(true));
+        var reservation = usage == null || owner == null ? null : usage.reserve(owner, currentUser.admin(auth), 1);
+        // 还在队列中就超时/断开时立即退回额度。已开始的调用由工作线程结算。
+        AtomicBoolean queued = new AtomicBoolean(true);
+        Runnable disconnect = () -> {
+            cancelled.set(true);
+            if (queued.compareAndSet(true, false) && reservation != null) reservation.cancelBeforeStart();
+        };
+        emitter.onCompletion(disconnect);
+        emitter.onTimeout(disconnect);
+        emitter.onError(error -> disconnect.run());
+        boolean accepted = false;
+        try {
+            accepted = streams.start(emitter, out -> {
+                if (queued.compareAndSet(true, false))
+                    pipe(assistant, out, conversationId, req.question(), reservation, cancelled, req.webSearch());
+            }, disconnect);
+        } finally {
+            if (!accepted) disconnect.run();
+        }
         return emitter;
     }
 
@@ -116,8 +129,8 @@ public class AgentStreamController {
 
     /** 真正的推送:把 StreamSink 的三个动作翻译成 SSE 事件,结束时补一条 done。 */
     private void pipe(AssistantService assistant, SseEmitter out, String conversationId, String question,
-                      String owner, AtomicBoolean cancelled, boolean webSearch) {
-        SseStreamer.sendEvent(out, "meta", Map.of("conversationId", conversationId));
+                      UsageService.Reservation reservation, AtomicBoolean cancelled, boolean webSearch) {
+        boolean started = false;
 
         StreamSink sink = new StreamSink() {
             @Override
@@ -142,6 +155,10 @@ public class AgentStreamController {
         };
         String answer = null;
         try {
+            if (cancelled.get()) return;
+            SseStreamer.sendEvent(out, "meta", Map.of("conversationId", conversationId));
+            if (cancelled.get()) return;
+            started = true;
             AssistantService.Turn turn = webSearch
                     ? assistant.askStream(conversationId, question, sink, true)
                     : assistant.askStream(conversationId, question, question, sink);
@@ -150,11 +167,12 @@ public class AgentStreamController {
             SseStreamer.sendEvent(out, "done", new AgentController.AgentResponse(
                     result.answer(), result.steps(), result.trace(), turn.conversationId()));
         } finally {
-            if (usage != null && owner != null) {
+            if (reservation != null) {
                 try {
-                    usage.record(owner, 1, question, answer);
+                    if (started) reservation.finish(question, answer);
+                    else reservation.cancelBeforeStart();
                 } catch (RuntimeException e) {
-                    log.warn("流式用量记账失败 owner={}: {}", owner, e.getMessage());
+                    log.warn("流式用量结算失败", e);
                 }
             }
         }

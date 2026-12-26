@@ -147,7 +147,9 @@ public class AgentService {
             checkCancelled();
             try {
                 Map<String, Object> args = raw.isBlank() ? Map.of()
-                        : mapper.readValue(raw, new TypeReference<Map<String, Object>>() {});
+                        : mapper.readerFor(new TypeReference<Map<String, Object>>() {})
+                                .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                                .readValue(raw);
                 if (args == null) throw new IllegalArgumentException();
                 String value = tool.execute(args);
                 if (value == null) throw new IllegalStateException();

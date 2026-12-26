@@ -847,9 +847,23 @@ public class LongTermMemory {
      * 已经聊过的那些轮不会被重新提炼一遍。
      */
     public void forgetAll(String conversationId) {
+        forgetAll(conversationId, null);
+    }
+
+    public ConversationService.MemoryGroup memoryGroup(String conversationId) {
+        return conversations.memoryGroup(conversationId);
+    }
+
+    public void forgetAll(String conversationId, String confirmation) {
         if (commitLock != null) commitLock.lock();
         try {
-            store.clear(scopeOf(conversationId));
+            // 与删除、切换共享关系使用同一把账号锁，确认后发生的成员变化必须重新提示。
+            var group = conversations.memoryGroup(conversationId);
+            boolean independent = group.members().size() == 1 && group.scopeId().equals(group.members().get(0).id());
+            if (confirmation == null ? !independent : !group.confirmation().equals(confirmation)) {
+                throw new AgentException("记忆共享范围已变化或未确认，请重新查看受影响的对话后再清空。");
+            }
+            store.clear(group.scopeId());
         } finally {
             if (commitLock != null) commitLock.unlock();
         }

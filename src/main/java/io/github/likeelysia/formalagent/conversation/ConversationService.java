@@ -4,6 +4,12 @@ import io.github.likeelysia.formalagent.account.UserCommitLock;
 import io.github.likeelysia.formalagent.exception.AgentException;
 import jakarta.annotation.PostConstruct;
 import java.util.List;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.UUID;
+import java.nio.charset.StandardCharsets;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -36,8 +42,12 @@ public class ConversationService {
     /** 启动就把默认会话兜住 —— 用户第一次打开,"默认对话"已经在那儿了。 */
     @PostConstruct
     public void init() {
-        Conversation created = ensureDefault();
-        log.info("会话目录就绪,默认会话:{}", created.id());
+        try {
+            ensureDefault();
+        } catch (ConversationStore.Unreadable e) {
+            // 默认会话故障不应阻断应用启动、账号初始化或其他正常会话。
+            log.warn("{}", e.getMessage());
+        }
     }
 
     public Conversation ensureDefault() {
@@ -45,7 +55,7 @@ public class ConversationService {
     }
 
     public List<ConversationMeta> list() {
-        ensureDefault();
+        init();
         return store.list();
     }
 
@@ -154,15 +164,44 @@ public class ConversationService {
      * 也不会串到别人家(几个“共享到它”的会话依然共用那一份)。
      */
     public String memoryScopeOf(String id) {
-        String cur = requireExisting(id);
+        return resolveRoot(requireExisting(id), cur -> store.load(cur).map(Conversation::scopeId).orElse(cur));
+    }
+
+    private static String resolveRoot(String id, java.util.function.UnaryOperator<String> next) {
+        String cur = id;
         for (int depth = 0; depth < MAX_SCOPE_DEPTH; depth++) {
-            String scope = store.load(cur).map(Conversation::scopeId).orElse(cur);
+            String scope = next.apply(cur);
             if (scope.equals(cur)) {
                 return cur;
             }
             cur = scope;
         }
         throw new AgentException("记忆域嵌套太深(可能存在环):" + id);
+    }
+
+    /** 用一次快照解析所有间接共享。即使源对话已删除，仍按实际读写的域分组。 */
+    public static Map<String, String> memoryRoots(List<ConversationMeta> metas) {
+        Map<String, String> scopes = new HashMap<>();
+        for (var m : metas) scopes.put(m.id(), m.scopeId() == null || m.scopeId().isBlank() ? m.id() : m.scopeId());
+        Map<String, String> roots = new HashMap<>();
+        for (var id : scopes.keySet()) roots.put(id, resolveRoot(id, cur -> scopes.getOrDefault(cur, cur)));
+        return roots;
+    }
+
+    public record Member(String id, String title) {}
+    public record MemoryGroup(String scopeId, List<Member> members, String confirmation) {}
+
+    public MemoryGroup memoryGroup(String id) {
+        String me = requireExisting(id);
+        var metas = store.checkedSnapshot();
+        var roots = memoryRoots(metas);
+        String root = roots.get(me);
+        if (root == null) throw new AgentException("对话已变动，请刷新后重试");
+        var members = metas.stream().filter(m -> root.equals(roots.get(m.id())))
+                .map(m -> new Member(m.id(), m.title())).sorted(Comparator.comparing(Member::id)).toList();
+        // 单个会话 id 不含冒号或逗号。绑定选中的会话、实际记忆域和全体成员。
+        String confirmation = me + ":" + root + ":" + members.stream().map(Member::id).collect(Collectors.joining(","));
+        return new MemoryGroup(root, members, UUID.nameUUIDFromBytes(confirmation.getBytes(StandardCharsets.UTF_8)).toString());
     }
 
     /**

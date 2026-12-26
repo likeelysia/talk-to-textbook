@@ -4,7 +4,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.likeelysia.formalagent.config.AppConfig;
 import io.github.likeelysia.formalagent.exception.AgentException;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -134,6 +138,7 @@ public class ConversationStore {
                 throw new AgentException("默认对话不能删除");
             }
             try {
+                Files.deleteIfExists(dir.resolve(id + SUFFIX + ".bak"));
                 Files.deleteIfExists(pathOf(id));
             } catch (IOException e) {
                 throw new AgentException("删除会话失败:" + e.getMessage());
@@ -146,30 +151,64 @@ public class ConversationStore {
 
     // ==================== 内部:单文件读写 ====================
 
+    static final class Unreadable extends AgentException {
+        Unreadable(String id, IOException cause) {
+            super("会话 " + id + " 读取失败，原文件已保留，请检查或从备份恢复。", cause);
+        }
+    }
+
+    /** 只有确认不存在才能建档。读失败、截断、错误 id 都不能按空对话处理。 */
     private Conversation read(String id) {
         Path file = pathOf(id);
-        if (!Files.exists(file)) {
-            return null;                                  // 没档可读,是正常情况
-        }
         try {
-            Conversation parsed = mapper.readValue(Files.readString(file), Conversation.class);
-            if (parsed == null || parsed.id() == null || !id.equals(parsed.id())) {
-                return null;                              // 元数据/坏文件不能进索引
-            }
+            Conversation parsed = mapper.readerFor(Conversation.class)
+                    .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .readValue(Files.readString(file));
+            if (parsed == null || !id.equals(parsed.id())) throw new IOException("会话编号不匹配");
             return parsed;
+        } catch (NoSuchFileException missing) {
+            if (Files.notExists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return null;
+            throw new Unreadable(id, missing);
         } catch (IOException e) {
-            log.warn("会话文件读不出来({}):{}", file.getFileName(), e.getMessage());
-            return null;                                  // 坏文件不该让整个侧栏打不开
+            throw new Unreadable(id, e);
+        }
+    }
+
+    private void writeAtomically(Path target, Object value) throws IOException {
+        Files.createDirectories(dir);
+        Path tmp = Files.createTempFile(dir, target.getFileName().toString(), ".tmp");
+        try {
+            mapper.writerWithDefaultPrettyPrinter().writeValue(tmp.toFile(), value);
+            try (FileChannel channel = FileChannel.open(tmp, StandardOpenOption.WRITE)) {
+                channel.force(true);
+            }
+            if (value instanceof Conversation conversation) {
+                Conversation check = mapper.readValue(tmp.toFile(), Conversation.class);
+                if (!conversation.equals(check)) throw new IOException("会话写入校验失败");
+                if (Files.exists(target)) {
+                    Path backup = Files.createTempFile(dir, "previous-", ".tmp");
+                    try {
+                        Files.copy(target, backup, StandardCopyOption.REPLACE_EXISTING);
+                        Files.move(backup, target.resolveSibling(target.getFileName() + ".bak"),
+                                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                    } finally {
+                        Files.deleteIfExists(backup);
+                    }
+                }
+            }
+            // 同目录原子替换。不支持原子移动时保留旧文件并返回错误。
+            Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(tmp);
         }
     }
 
     private void write(Conversation conversation) {
         try {
-            Files.createDirectories(dir);
-            mapper.writerWithDefaultPrettyPrinter().writeValue(pathOf(conversation.id()).toFile(), conversation);
+            writeAtomically(pathOf(conversation.id()), conversation);
             updateIndex(conversation.meta());
         } catch (IOException e) {
-            throw new AgentException("会话保存失败:" + e.getMessage());
+            throw new AgentException("会话保存失败，原记录已保留", e);
         }
     }
 
@@ -181,7 +220,8 @@ public class ConversationStore {
             return rebuildIndex();                        // 第一次运行 / 被人删了 → 扫盘重建
         }
         try {
-            return mapper.readValue(Files.readString(file), ConversationIndex.class);
+            ConversationIndex index = mapper.readValue(Files.readString(file), ConversationIndex.class);
+            return index == null ? rebuildIndex() : index;
         } catch (IOException e) {
             log.warn("index.json 读不出来({}),改为扫盘重建", e.getMessage());
             return rebuildIndex();
@@ -199,36 +239,44 @@ public class ConversationStore {
 
     /** 兜底:index.json 没了/坏了,就扫目录里所有会话文件重建一份。 */
     private ConversationIndex rebuildIndex() {
-        List<ConversationMeta> metas = new ArrayList<>();
-        if (Files.isDirectory(dir)) {
-            try (Stream<Path> files = Files.list(dir)) {
-                for (Path file : files.toList()) {
-                    String name = file.getFileName().toString();
-                    if (!name.endsWith(SUFFIX) || name.equals(INDEX_FILE)) {
-                        continue;
-                    }
-                    String id = name.substring(0, name.length() - SUFFIX.length());
-                    if (!id.matches(ID_PATTERN)) {
-                        continue; // owners/备份等元数据，不是会话
-                    }
-                    Conversation found = read(id);
-                    if (found != null) {
-                        metas.add(found.meta());
-                    }
-                }
-            } catch (IOException e) {
-                log.warn("扫盘重建索引失败:{}", e.getMessage());
-            }
-        }
+        List<ConversationMeta> metas = scan(false);
         writeIndexFile(metas);
         return new ConversationIndex(metas);
     }
 
+    /** 清空前按正文复核实际成员。索引可能在上次异常退出时未同步。 */
+    List<ConversationMeta> checkedSnapshot() {
+        synchronized (lock) {
+            return scan(true);
+        }
+    }
+
+    private List<ConversationMeta> scan(boolean strict) {
+        List<ConversationMeta> metas = new ArrayList<>();
+        if (Files.notExists(dir)) return metas;
+        try (Stream<Path> files = Files.list(dir)) {
+            for (Path file : files.toList()) {
+                String name = file.getFileName().toString();
+                if (!name.endsWith(SUFFIX) || name.equals(INDEX_FILE) || name.equals("owners.json")) continue;
+                String id = name.substring(0, name.length() - SUFFIX.length());
+                if (!id.matches(ID_PATTERN)) continue;
+                try {
+                    Conversation found = read(id);
+                    if (found != null) metas.add(found.meta());
+                } catch (Unreadable e) {
+                    if (strict) throw e;
+                    log.warn("重建索引时跳过不可读的会话 {}", id);
+                }
+            }
+        } catch (IOException e) {
+            throw new AgentException("无法读取会话目录，原记录已保留", e);
+        }
+        return metas;
+    }
+
     private void writeIndexFile(List<ConversationMeta> metas) {
         try {
-            Files.createDirectories(dir);
-            mapper.writerWithDefaultPrettyPrinter()
-                    .writeValue(dir.resolve(INDEX_FILE).toFile(), new ConversationIndex(metas));
+            writeAtomically(dir.resolve(INDEX_FILE), new ConversationIndex(metas));
         } catch (IOException e) {
             log.warn("写 index.json 失败:{}", e.getMessage());   // 列表坏掉不等于聊天不能用
         }
@@ -237,7 +285,7 @@ public class ConversationStore {
     // ==================== 内部:小工具 ====================
 
     private Path pathOf(String id) {
-        if (id == null || !id.matches(ID_PATTERN)) {
+        if (id == null || !id.matches(ID_PATTERN) || "index".equalsIgnoreCase(id) || "owners".equalsIgnoreCase(id)) {
             throw new AgentException("非法的会话 id:" + id);
         }
         return dir.resolve(id + SUFFIX);

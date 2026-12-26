@@ -14,10 +14,13 @@ function setup(fetch) {
   function element() { const e={textContent:'',innerHTML:'',value:'',hidden:false,disabled:false,tagName:'DIV',className:'',classList:{add(){},remove(){}},closest(){return null;},replaceChildren(){this.innerHTML='';this.textContent='';},querySelector(){return element();}};nodes.push(e);return e; }
   const byId=id=>ids[id]||(ids[id]=element());
   const controls=[byId('send'),byId('question')];controls[0].tagName='BUTTON';controls[1].tagName='TEXTAREA';
-  const c = vm.createContext({window:{fetch,addEventListener:(name,fn)=>handlers[name]=fn},document:{cookie:'',visibilityState:'visible',body:{classList:{add(){},remove(){}}},getElementById:byId,querySelectorAll:()=>controls},
+  byId('readMode').value='fast';
+  const c = vm.createContext({window:{fetch,addEventListener:(name,fn)=>handlers[name]=fn},document:{addEventListener(){},cookie:'',visibilityState:'visible',body:{classList:{add(){},remove(){}}},getElementById:byId,querySelectorAll:()=>controls},
     localStorage:{getItem(){return null;},removeItem(){},setItem:(key,value)=>writes.push({key,value})},
     location:{pathname:'/study.html',href:''},TextDecoder,TextEncoder,AbortController,FormData,setTimeout,clearTimeout,console,
-    authEpoch:1,authUserId:'A',identityReady:true,CONV_STORAGE_KEY:'fa.conversationId.A',currentConversationId:'default',streamCtrl:null,activeUserOp:null,
+    navigation:0,threadReady:true,threadRequest:0,sendBtn:byId('send'),identityCheckTask:null,
+    generating:false,imageProcessing:0,webSearchToggle:{checked:false},webSearchStorageKey:()=>'web',
+    clearPicked(){},notifyAuthChange(){},authEpoch:1,authUserId:'A',identityReady:true,CONV_STORAGE_KEY:'fa.conversationId.A',currentConversationId:'default',streamCtrl:null,activeUserOp:null,
     messagesEl:byId('messages'),coreTextEl:byId('coreText'),coreCountEl:byId('coreCount'),noteSelectMode:false,noteSelected:new Set(),currentNoteId:null,addBubble:()=>element(),renderStoredMessage:(m)=>writes.push({render:m.content}),loadMemoryCount(){},
     initConversations:()=>writes.push({reloadConversations:true}),loadKnowledge:()=>writes.push({reloadKnowledge:true}),GREETING:'greeting',escapeHtml:x=>x,readError:async()=>'',csrfToken:()=>'',redirectToLogin:()=>redirects.push('/login.html'),
     setStreaming:value=>writes.push({streaming:value}),renderAnswer:x=>JSON.stringify(x),renderRichText:x=>x,scrollToBottom(){},
@@ -25,7 +28,7 @@ function setup(fetch) {
   const identityClass=source.match(/^class IdentityChangedError[^]*?^}/m);if(!identityClass)throw new Error('Missing identity error class');vm.runInContext(identityClass[0],c);
   for(const name of ['beginUserOp','opAlive','clearPrivateDom','bumpAuthEpoch','notifyAuthChange','initUserStorage','authFetch','apiJson','loadThread','parseSseEvent','readSse','countOf','safeToRenderPartial','answerByStream','askText','askImages','recheckIdentity','loadCoreMemory']) vm.runInContext(fn(name),c);
   const begin=source.indexOf("window.addEventListener('pageshow'");
-  const end=source.indexOf('\nloadKnowledge();',begin);
+  const end=source.indexOf('(function unusedOldPageshow()',begin);
   if(begin<0 || end<0)throw new Error('Missing pageshow source');
   vm.runInContext(source.slice(begin,end),c);
   return {c,writes,nodes,handlers,redirects,ids,byId,controls};
@@ -47,7 +50,7 @@ async function main() {
     const body=deferred(), started=deferred();const h=setup(async()=>({status:200,ok:true,json:()=>{started.resolve();return body.promise;}}));
     const pending=h.c.loadThread('default');await started.promise;
     h.c.bumpAuthEpoch();h.c.authUserId='B';h.c.identityReady=true;h.c.CONV_STORAGE_KEY='fa.conversationId.B';
-    body.resolve({messages:[{role:'user',content:'SYNTHETIC_A_PRIVATE_HISTORY'}]});await pending;
+    body.resolve({id:'default',messages:[{role:'user',content:'SYNTHETIC_A_PRIVATE_HISTORY'}]});await pending;
     const oldWrites=h.writes.filter(x=>x.render==='SYNTHETIC_A_PRIVATE_HISTORY').length;
     result.push({test:'old_json_body_cannot_render_after_switch',passed:oldWrites===0,old_history_rendered:oldWrites});
   }
@@ -81,7 +84,7 @@ async function main() {
     const body=deferred(), started=deferred();const h=setup(async()=>({status:200,ok:true,json:()=>{started.resolve();return body.promise;}}));
     const pending=h.c.loadThread('default');await started.promise;h.c.bumpAuthEpoch();
     h.c.authUserId='B';h.c.identityReady=true;h.c.messagesEl.innerHTML='SYNTHETIC_B_HISTORY';
-    body.resolve({messages:[{content:'SYNTHETIC_A_HISTORY'}]});await pending;
+    body.resolve({id:'default',messages:[{content:'SYNTHETIC_A_HISTORY'}]});await pending;
     result.push({test:'old_json_error_does_not_erase_new_identity_dom',passed:h.c.messagesEl.innerHTML==='SYNTHETIC_B_HISTORY',new_history_preserved:h.c.messagesEl.innerHTML==='SYNTHETIC_B_HISTORY'});
   }
   {
@@ -102,6 +105,7 @@ async function main() {
     h.handlers.pageshow({persisted:true});const remainsReady=h.c.identityReady;
     result.push({test:'pending_restore_validation_pauses_private_state',passed:!remainsReady,identity_ready_while_pending:remainsReady,old_dom_retained_while_pending:h.c.messagesEl.innerHTML==='SYNTHETIC_A_DOM'});
     body.resolve({ok:true,json:async()=>({authenticated:true,userId:'A'})});await tick();
+    result.push({test:'same_account_restores_page',passed:h.c.identityReady && !h.c.document.body.hidden});
   }
   {
     const body=deferred(),started=deferred();const h=setup(async()=>({status:200,ok:true,json:()=>{started.resolve();return body.promise;}}));
@@ -118,10 +122,11 @@ async function main() {
     const body=deferred(),started=deferred(),validation=deferred();let n=0;
     const h=setup(()=>++n===1?Promise.resolve({status:200,ok:true,json:()=>{started.resolve();return body.promise;}}):validation.promise);
     const pending=h.c.loadThread('default');await started.promise;const checking=h.c.recheckIdentity();
-    body.resolve({messages:[{role:'user',content:'SYNTHETIC_OLD_PRIVATE_DURING_RECHECK'}]});await pending;
+    body.resolve({id:'default',messages:[{role:'user',content:'SYNTHETIC_OLD_PRIVATE_DURING_RECHECK'}]});await tick();
     const wrote=h.writes.some(x=>x.render==='SYNTHETIC_OLD_PRIVATE_DURING_RECHECK');
     result.push({test:'old_json_cannot_repaint_during_pending_identity_recheck',passed:!wrote,old_render_while_identity_not_ready:wrote,identity_ready_when_rendered:h.c.identityReady});
-    validation.resolve({ok:true,json:async()=>({authenticated:true,userId:'A'})});await checking;
+    validation.resolve({ok:true,json:async()=>({authenticated:true,userId:'A'})});await checking;await pending;
+    result.push({test:'same_account_resumes_paused_thread',passed:h.writes.some(x=>x.render==='SYNTHETIC_OLD_PRIVATE_DURING_RECHECK')});
   }
   {
     const body=deferred(),started=deferred();const h=setup(async()=>({status:200,ok:true,json:()=>{started.resolve();return body.promise;}}));

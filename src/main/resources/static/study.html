@@ -49,7 +49,7 @@
         <div class="desk-heading"><div><h2>从一个问题开始</h2><p>读懂教材，也记住每一次思考。</p></div><button id="openMemoryTop" type="button" class="mini mobile-memory">记忆</button><span>ROOM FOR CURIOSITY</span></div>
         <div id="messages" class="messages">
             <div class="bubble bot">
-                你好!我是教材问答助手。直接提问,或者上传题目图片(一次最多 10 张)—— 我会自己去知识库里查资料,再回答你。每个对话各自独立记忆,想另起一个话题就点左上角「＋ 新建」。
+                你好!我是教材问答助手。直接提问,或者上传题目图片(一次最多 10 张)—— 我会自己去知识库里查资料,再回答你。新对话默认独立记忆,想另起一个话题就点左上角「＋ 新建」。
             </div>
         </div>
 
@@ -132,7 +132,7 @@
         <div id="memList" class="mem-list">加载中…</div>
         <div class="mem-foot">
             <button id="memExport" type="button" class="mini">导出 JSON</button>
-            <button id="memForgetAll" type="button" class="mini danger">忘掉全部</button>
+            <button id="memForgetAll" disabled type="button" class="mini danger">忘掉全部</button>
         </div>
     </div>
 </div>
@@ -189,6 +189,6 @@
 <script src="/study-images.js?v=20261218-math"></script>
 <script src="/vendor/katex/katex.min.js"></script>
 <script src="/vendor/marked.min.js"></script>
-<script src="/app.js?v=20261218-math2"></script>
+<script src="/app.js?v=20261226-safe1"></script>
 </body>
 </html>

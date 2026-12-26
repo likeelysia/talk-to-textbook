@@ -33,15 +33,19 @@ public class SearchKnowledgeTool implements Tool {
                 "type", "object",
                 "properties", Map.of(
                         "query", Map.of("type", "string", "description", "检索用的关键词或问题"),
-                        "top_k", Map.of("type", "integer", "description", "返回条数,默认 5")),
+                        "top_k", Map.of("type", "integer", "minimum", 1, "description", "返回条数,默认 5")),
                 "required", List.of("query"));
     }
 
     @Override
     public String execute(Map<String, Object> args) {
-        String query = Tool.strArg(args, "query");
-        if (query.isBlank()) throw new IllegalArgumentException("query 不能为空");
-        int topK = Tool.intArg(args, "top_k", 5);
-        return Tool.format(store.search(query, topK));
+        if (!(args.get("query") instanceof String query) || query.isBlank())
+            throw new IllegalArgumentException("query 必须是非空字符串");
+        // 与工具的 JSON Schema 对齐。非法条数不能被当作已查过教材但没有命中。
+        if (!(args.getOrDefault("top_k", 5) instanceof Integer topK) || topK < 1)
+            throw new IllegalArgumentException("top_k 必须为正整数");
+        var result = store.search(query.strip(), topK);
+        if (result == null) throw new IllegalStateException("教材检索没有返回结果");
+        return Tool.format(result);
     }
 }

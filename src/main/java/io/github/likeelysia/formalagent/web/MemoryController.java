@@ -1,5 +1,6 @@
 package io.github.likeelysia.formalagent.web;
 
+import io.github.likeelysia.formalagent.conversation.ConversationService.MemoryGroup;
 import io.github.likeelysia.formalagent.memory.CoreMemoryStore;
 import io.github.likeelysia.formalagent.memory.LongTermMemory;
 import io.github.likeelysia.formalagent.memory.MemoryConflict;
@@ -155,11 +156,23 @@ public class MemoryController {
         return body;
     }
 
+    @GetMapping("/memory/group")
+    public MemoryGroup group(
+            Authentication auth, @RequestParam String conversationId) {
+        return memory(auth).memoryGroup(conversationId);
+    }
+
+    public Map<String, Object> forgetAll(Authentication auth, String conversationId) {
+        return forgetAll(auth, conversationId, null);
+    }
+
     @DeleteMapping("/memory")
     public Map<String, Object> forgetAll(Authentication auth,
-                                         @RequestParam(required = false) String conversationId) {
+                                         @RequestParam(required = false) String conversationId,
+                                         @RequestParam(required = false) String confirmation) {
         LongTermMemory scoped = memory(auth);
-        scoped.forgetAll(conversationId);
+        if (confirmation == null) scoped.forgetAll(conversationId);
+        else scoped.forgetAll(conversationId, confirmation);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("forgotten", true);
         body.put("count", scoped.list(conversationId).size());

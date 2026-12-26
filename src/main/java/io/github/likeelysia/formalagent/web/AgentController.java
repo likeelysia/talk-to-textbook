@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -122,7 +123,8 @@ public class AgentController {
             throw new AgentException("question 不能为空");
         }
         String owner = owner(auth);
-        checkQuota(auth, owner, 1);
+        if (usage != null) conversations(auth).requireExisting(req.conversationId());
+        var reservation = reserve(auth, owner, 1);
         AgentResponse response = null;
         try {
             AssistantService scoped = assistant(auth);
@@ -131,7 +133,7 @@ public class AgentController {
                     : response(scoped.ask(req.conversationId(), req.question(), true));
             return response;
         } finally {
-            recordUsage(owner, 1, req.question(), response == null ? null : response.answer());
+            recordUsage(reservation, 1, req.question(), response == null ? null : response.answer());
         }
     }
 
@@ -167,20 +169,27 @@ public class AgentController {
                              @RequestParam("conversationId") String conversationId) throws IOException {
         String user = owner(auth);
         conversations(auth).requireExisting(conversationId);
-        checkQuota(auth, user, 1);
+        if (file != null && file.isEmpty()) throw new AgentException("图片为空");
+        var reservation = reserve(auth, user, 1);
         Path path;
-        if (file == null) {
-            path = fileStorage.resolve(user, name);
-        } else {
-            if (file.isEmpty()) throw new AgentException("图片为空");
-            try (var stream = file.getInputStream()) {
-                path = fileStorage.store(user, file.getOriginalFilename(), stream);
+        try {
+            if (file == null) {
+                path = fileStorage.resolve(user, name);
+            } else {
+                try (var stream = file.getInputStream()) {
+                    path = fileStorage.store(user, file.getOriginalFilename(), stream);
+                }
             }
+        } catch (IOException | RuntimeException failure) {
+            if (reservation != null) reservation.cancelBeforeStart();
+            throw failure;
         }
         String text = null;
+        boolean[] started = {false};
         try {
             var reading = PythonWorker.run("read", imageData("", 1, file == null), event -> {
                 visionIndex(event, 0, 1);
+                started[0] = true;
                 String value = vision.ask(path, event.get("prompt").asText());
                 if (value == null || value.isBlank()) throw new AgentException("未识别到内容，请重新拍摄");
                 return Map.of("ok", true, "text", value.strip());
@@ -188,7 +197,7 @@ public class AgentController {
             text = reading.get(0).get("text").asText();
             return new Reading(path.getFileName().toString(), text.strip());
         } finally {
-            recordUsage(user, 1, "图片转写", text);
+            recordUsage(reservation, started[0] ? 1 : 0, "图片转写", text);
         }
     }
 
@@ -213,15 +222,15 @@ public class AgentController {
         }
         String q = req.question() == null ? "" : req.question().strip();
         if (q.length() > 16000 || chars > 60000) throw new AgentException("内容过长，请分批提问");
-        checkQuota(auth, user, 1);
         String prompt = PythonWorker.run("images", Map.of("question", q, "readings", readings),
                 event -> { throw PythonWorker.invalid(); }).get("prompt").asText();
+        var reservation = reserve(auth, user, 1);
         AgentResponse result = null;
         try {
             result = ask(assistant(auth), id, prompt, q.isEmpty() ? "(" + urls.size() + " 张图片)" : q, urls);
             return result;
         } finally {
-            recordUsage(user, 1, prompt, result == null ? null : result.answer());
+            recordUsage(reservation, 1, prompt, result == null ? null : result.answer());
         }
     }
 
@@ -238,25 +247,6 @@ public class AgentController {
                                         @RequestParam(value = "question", required = false) String question,
                                         @RequestParam(value = "conversationId", required = false) String conversationId) {
         String owner = owner(auth);
-        int units = 1 + (files == null ? 0 : files.size());
-        checkQuota(auth, owner, units);
-        AgentResponse response = null;
-        try {
-            response = image(assistant(auth), conversations(auth), files, question, conversationId, owner);
-            return response;
-        } finally {
-            recordUsage(owner, units, question, response == null ? null : response.answer());
-        }
-    }
-
-    public AgentResponse agentWithImage(List<MultipartFile> files, String question,
-                                        String conversationId) {
-        return image(assistant, conversations, files, question, conversationId, null);
-    }
-
-    private AgentResponse image(AssistantService assistant, ConversationService conversations,
-                                List<MultipartFile> files, String question, String conversationId,
-                                String owner) {
         if (files == null || files.stream().allMatch(MultipartFile::isEmpty)) {
             throw new AgentException("files 不能为空");
         }
@@ -264,8 +254,27 @@ public class AgentController {
             throw new AgentException("一次最多 " + MAX_IMAGES + " 张图片,当前收到 " + files.size() + " 张");
         }
         // 会话 id 先验掉:识别 10 张图要花两分钟,别等跑完才发现要记到一个不存在的会话里
-        String id = conversations.requireExisting(conversationId);
+        String id = conversations(auth).requireExisting(conversationId);
 
+        var reservation = reserve(auth, owner, 1 + files.size());
+        var used = new AtomicInteger();
+        AgentResponse response = null;
+        try {
+            response = image(assistant(auth), files, question, id, owner, used);
+            return response;
+        } finally {
+            recordUsage(reservation, used.get(), question, response == null ? null : response.answer());
+        }
+    }
+
+    public AgentResponse agentWithImage(List<MultipartFile> files, String question,
+                                        String conversationId) {
+        return agentWithImage(null, files, question, conversationId);
+    }
+
+    private AgentResponse image(AssistantService assistant, List<MultipartFile> files,
+                                String question, String id,
+                                String owner, AtomicInteger used) {
         List<String> imageUrls = new ArrayList<>();
         int[] expected = {0};
         JsonNode reply = PythonWorker.run("images", imageData(question, files.size(), false), event -> {
@@ -279,6 +288,7 @@ public class AgentController {
                     imageUrls.add("/api/images/" + UriUtils.encodePathSegment(owner, charset) + "/"
                             + UriUtils.encodePathSegment(stored.getFileName().toString(), charset));
                 }
+                used.incrementAndGet();
                 String text = vision.ask(stored, event.get("prompt").asText());
                 if (text == null || text.isBlank()) return skipped("识别失败");
                 return Map.of("ok", true, "text", text);
@@ -293,6 +303,7 @@ public class AgentController {
         boolean hasQuestion = question != null && !question.isBlank();
         // 存进历史的用「用户原本那句话 / 几张图」,而不是拼给模型的那一大段 OCR 文本
         String display = hasQuestion ? question : "(" + files.size() + " 张图片)";
+        used.incrementAndGet();
         return ask(assistant, id, finalQuestion.trim(), display, imageUrls);
     }
 
@@ -330,17 +341,16 @@ public class AgentController {
         return currentUser == null ? null : currentUser.id(auth);
     }
 
-    private void checkQuota(Authentication auth, String owner, int units) {
-        if (usage == null || owner == null) return;
-        usage.check(owner, currentUser.admin(auth), units);
+    private UsageService.Reservation reserve(Authentication auth, String owner, int units) {
+        return usage == null || owner == null ? null : usage.reserve(owner, currentUser.admin(auth), units);
     }
 
-    private void recordUsage(String owner, int units, String question, String answer) {
-        if (usage == null || owner == null) return;
+    private void recordUsage(UsageService.Reservation reservation, int used, String question, String answer) {
+        if (reservation == null) return;
         try {
-            usage.record(owner, units, question, answer);
+            reservation.finish(used, question, answer);
         } catch (RuntimeException e) {
-            log.warn("用量记账失败 owner={}: {}", owner, e.getMessage());
+            log.warn("额度已占用，费用估算保存失败", e);
         }
     }
 

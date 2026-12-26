@@ -166,13 +166,13 @@ class ConversationStoreTest {
     }
 
     @Test
-    @DisplayName("某个会话文件坏了 -> 列表不崩,坏的那个当不存在")
+    @DisplayName("某个会话文件坏了 -> 列表可用,单独读取时明确报错")
     void corruptFileDoesNotBreakTheList() throws IOException {
         store.create("好的");
         Files.writeString(tmp.resolve("bad1.json"), "{ 这不是 JSON");
 
         assertThat(store.list()).extracting(ConversationMeta::title).containsExactly("好的");
-        assertThat(store.load("bad1")).isEmpty();
+        assertThatThrownBy(() -> store.load("bad1")).hasMessageContaining("已保留");
     }
 
     @Test

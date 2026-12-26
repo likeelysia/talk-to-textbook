@@ -12,6 +12,12 @@ import io.github.likeelysia.formalagent.agent.StreamSink;
 import io.github.likeelysia.formalagent.conversation.ConversationService;
 import io.github.likeelysia.formalagent.exception.AgentException;
 import io.github.likeelysia.formalagent.service.AssistantService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.likeelysia.formalagent.usage.UsageStore;
+import io.github.likeelysia.formalagent.usage.UsageService;
+import java.nio.file.Path;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.test.util.ReflectionTestUtils;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +53,49 @@ class AgentStreamControllerTest {
     private SseStreamer streams;
     private RecordingEmitter out;
     private AgentStreamController controller;
+
+    @Test void rejectedQueueReturnsLastSlotAndDoesNotCallModel(@TempDir Path temp) {
+        var queue = org.mockito.Mockito.mock(SseStreamer.class);
+        var current = org.mockito.Mockito.mock(CurrentUser.class);
+        when(current.id(null)).thenReturn("reader");
+        when(conversations.requireExisting("default")).thenReturn("default");
+        var owner = new AgentStreamController(assistant, conversations, queue, null, current);
+        var store = new UsageStore(new ObjectMapper(),
+                temp.resolve("usage.json").toString(), 1, 1, 1);
+        var limits = new UsageService(store, 1, 0, 0);
+        ReflectionTestUtils.setField(owner, "usage", limits);
+        when(queue.start(any(), any(), any())).thenAnswer(call -> {
+            assertThat(store.todayUsage("reader").requests()).isOne();
+            assertThatThrownBy(() -> limits.reserve("reader", false, 1)).hasMessageContaining("今日");
+            return false;
+        });
+        owner.stream(new AgentController.AgentRequest("test", "default"));
+        assertThat(store.todayUsage("reader").requests()).isZero();
+        org.mockito.Mockito.verifyNoInteractions(assistant);
+    }
+
+    @Test void disconnectWhileQueuedRefundsOnceAndSkipsWorker(@TempDir Path temp) {
+        var queue = org.mockito.Mockito.mock(SseStreamer.class);
+        var current = org.mockito.Mockito.mock(CurrentUser.class);
+        when(current.id(null)).thenReturn("reader");
+        when(conversations.requireExisting("default")).thenReturn("default");
+        var owner = new AgentStreamController(assistant, conversations, queue, null, current);
+        var store = new UsageStore(new ObjectMapper(),
+                temp.resolve("usage.json").toString(), 1, 1, 1);
+        var limits = new UsageService(store, 1, 0, 0);
+        ReflectionTestUtils.setField(owner, "usage", limits);
+        when(queue.start(any(), any(), any())).thenAnswer(call -> {
+            Runnable cancel = call.getArgument(2);
+            cancel.run();
+            cancel.run();
+            java.util.function.Consumer<SseEmitter> work = call.getArgument(1);
+            work.accept(call.getArgument(0));
+            return true;
+        });
+        owner.stream(new AgentController.AgentRequest("test", "default"));
+        assertThat(store.todayUsage("reader").requests()).isZero();
+        org.mockito.Mockito.verifyNoInteractions(assistant);
+    }
 
     /** 记账用的 emitter:把每次 send 的事件名 + 数据记下来,不真往网络上写。 */
     static class RecordingEmitter extends SseEmitter {

@@ -69,7 +69,7 @@ def smoke(jar):
         cookies = {}
         csrf = {}
 
-        def request(path, data=None, form=False):
+        def request(path, data=None, form=False, method=None, expected=200):
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=25)
             headers = {"Cookie": "; ".join(f"{k}={v}" for k, v in cookies.items()), **csrf}
             payload = None
@@ -80,7 +80,7 @@ def smoke(jar):
                 else:
                     payload = encode(data)
                     headers["Content-Type"] = "application/json"
-            conn.request("GET" if data is None else "POST", path, payload, headers)
+            conn.request(method or ("GET" if data is None else "POST"), path, payload, headers)
             response = conn.getresponse()
             for k, header in response.getheaders():
                 if k.lower() == "set-cookie":
@@ -91,7 +91,7 @@ def smoke(jar):
             if form:
                 assert response.status == 302 and "error" not in response.headers["Location"], "login"
                 return
-            assert response.status == 200, (path, response.status)
+            assert response.status == expected, (path, response.status)
             return result if path.endswith("/stream") else json.loads(result)
 
         def token():
@@ -127,6 +127,23 @@ def smoke(jar):
                 assert "结果是42" in stream
                 saved = request("/api/conversations/default")["messages"]
                 assert len(saved) == 4 and saved[-1]["content"] == reply["answer"]
+                a, b, c = [request("/api/conversations", {"title": title})["id"] for title in ("A", "B", "C")]
+                def share(source, target):
+                    request("/api/conversations/" + source + "/memory-scope", {"scopeId": target}, method="PUT")
+
+                def group(conv):
+                    return request("/api/memory/group?conversationId=" + conv)
+
+                share(a, b)
+                assert request("/api/conversations")["memoryRoots"][a] == b
+                assert {m["title"] for m in group(b)["members"]} == {"A", "B"}
+                clear = "/api/memory?conversationId=" + b
+                request(clear, method="DELETE", expected=400)
+                previous = group(b)["confirmation"]
+                share(c, b)
+                request(clear + "&confirmation=" + previous, method="DELETE", expected=400)
+                assert request(clear + "&confirmation=" + group(b)["confirmation"], method="DELETE")["forgotten"]
+                print("PASS shared scope, unconfirmed and stale requests rejected, current group accepted", flush=True)
                 print("PASS login + CSRF, Python Agent, model -> calculator -> model, SSE", events,
                       "two answers stored once each", flush=True)
             except Exception:

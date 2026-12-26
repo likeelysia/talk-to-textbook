@@ -14,10 +14,13 @@ function setup(fetch) {
   function element() { const e={textContent:'',innerHTML:'',value:'',hidden:false,disabled:false,tagName:'DIV',className:'',classList:{add(){},remove(){}},closest(){return null;},replaceChildren(){this.innerHTML='';this.textContent='';},querySelector(){return element();}};nodes.push(e);return e; }
   const byId=id=>ids[id]||(ids[id]=element());
   const controls=[byId('send'),byId('question')];controls[0].tagName='BUTTON';controls[1].tagName='TEXTAREA';
-  const c = vm.createContext({window:{fetch,addEventListener:(name,fn)=>handlers[name]=fn},document:{cookie:'',visibilityState:'visible',body:{classList:{add(){},remove(){}}},getElementById:byId,querySelectorAll:()=>controls},
+  byId('readMode').value='fast';
+  const c = vm.createContext({window:{fetch,addEventListener:(name,fn)=>handlers[name]=fn},document:{addEventListener(){},cookie:'',visibilityState:'visible',body:{classList:{add(){},remove(){}}},getElementById:byId,querySelectorAll:()=>controls},
     localStorage:{getItem(){return null;},removeItem(){},setItem:(key,value)=>writes.push({key,value})},
     location:{pathname:'/study.html',href:''},TextDecoder,TextEncoder,AbortController,FormData,setInterval:()=>1,clearInterval:()=>{},setTimeout,clearTimeout,console,
-    authEpoch:1,authUserId:'A',identityReady:true,CONV_STORAGE_KEY:'fa.conversationId.A',currentConversationId:'default',streamCtrl:null,activeUserOp:null,
+    navigation:0,threadReady:true,threadRequest:0,sendBtn:byId('send'),identityCheckTask:null,
+    generating:false,imageProcessing:0,webSearchToggle:{checked:false},webSearchStorageKey:()=>'web',
+    clearPicked(){},notifyAuthChange(){},authEpoch:1,authUserId:'A',identityReady:true,CONV_STORAGE_KEY:'fa.conversationId.A',currentConversationId:'default',streamCtrl:null,activeUserOp:null,
     messagesEl:byId('messages'),coreTextEl:byId('coreText'),coreCountEl:byId('coreCount'),noteSelectMode:false,noteSelected:new Set(),currentNoteId:null,addBubble:()=>element(),renderStoredMessage:(m)=>writes.push({render:m.content}),loadMemoryCount(){},
     initConversations:()=>writes.push({reloadConversations:true}),loadKnowledge:()=>writes.push({reloadKnowledge:true}),GREETING:'greeting',escapeHtml:x=>x,readError:async()=>'',csrfToken:()=>'',redirectToLogin:()=>redirects.push('/login.html'),
     setStreaming:value=>writes.push({streaming:value}),renderAnswer:x=>JSON.stringify(x),renderRichText:x=>x,scrollToBottom(){},
@@ -25,7 +28,7 @@ function setup(fetch) {
   const identityClass=source.match(/^class IdentityChangedError[^]*?^}/m);if(!identityClass)throw new Error('Missing identity error class');vm.runInContext(identityClass[0],c);
   for(const name of ['beginUserOp','opAlive','clearPrivateDom','bumpAuthEpoch','initUserStorage','authFetch','apiJson','loadThread','parseSseEvent','readSse','countOf','safeToRenderPartial','answerByStream','askText','askImages','recheckIdentity','loadCoreMemory','answerByImages']) vm.runInContext(fn(name),c);
   const begin=source.indexOf("window.addEventListener('pageshow'");
-  const end=source.indexOf('\nloadKnowledge();',begin);
+  const end=source.indexOf('(function unusedOldPageshow()',begin);
   if(begin<0 || end<0)throw new Error('Missing pageshow source');
   vm.runInContext(source.slice(begin,end),c);
   return {c,writes,nodes,handlers,redirects,ids,byId,controls};
@@ -38,7 +41,7 @@ async function main(){
   h.c.questionEl=h.byId('question');h.c.questionEl.value='synthetic';
   h.c.picked=[{file:{}}];h.c.bubbleThumbsHtml=()=>'';h.c.renderPreviews=()=>{};h.c.setHint=()=>{};
   h.c.answerByImages=async()=>{started.resolve();await wait.promise;};
-  h.c.loadConversations=id=>reload.push(id);
+  h.c.loadConversations=()=>reload.push(h.c.currentConversationId);
   const begin=source.indexOf("formEl.addEventListener('submit'");const end=source.indexOf('\n});',begin)+5;
   if(begin<0||end<5)throw new Error('missing submit handler');
   vm.runInContext(source.slice(begin,end),h.c);

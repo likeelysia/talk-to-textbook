@@ -74,7 +74,7 @@ public class UserScopeFactory {
         UserCommitLock commitLock = new UserCommitLock();
         ConversationService conversations = new ConversationService(
                 new ConversationStore(mapper, conversationDir), commitLock);
-        conversations.ensureDefault();
+        conversations.init();
         MemoryStore store = new MemoryStore(mapper, memoryDir, config.embedding().model());
         MemoryConflictStore conflicts = new MemoryConflictStore(
                 mapper, memoryDir.resolve("conflicts.json"));

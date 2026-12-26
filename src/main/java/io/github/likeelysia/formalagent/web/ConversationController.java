@@ -44,7 +44,9 @@ public class ConversationController {
         ConversationService service = service(auth);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("defaultId", Conversation.DEFAULT_ID);
-        body.put("conversations", service.list());
+        var metas = service.list();
+        body.put("conversations", metas);
+        body.put("memoryRoots", ConversationService.memoryRoots(metas));
         return body;
     }
 

@@ -99,8 +99,11 @@ public class UsageStore {
     }
 
     public Usage monthUsage(String userId) {
+        return monthUsage(userId, month());
+    }
+
+    Usage monthUsage(String userId, String prefix) {
         synchronized (this) {
-            String prefix = month();
             Usage total = Usage.ZERO;
             JsonNode days = root.path("days");
             var dayNames = days.fieldNames();
@@ -116,8 +119,11 @@ public class UsageStore {
     }
 
     public long globalMonthRequests() {
+        return globalMonthRequests(month());
+    }
+
+    long globalMonthRequests(String prefix) {
         synchronized (this) {
-            String prefix = month();
             long total = 0;
             JsonNode days = root.path("days");
             var dayNames = days.fieldNames();
@@ -131,16 +137,23 @@ public class UsageStore {
         }
     }
 
-    public void add(String userId, long units, long inputTokens, long outputTokens, long costMicros) {
+    void add(String date, String userId, long units, long inputTokens, long outputTokens, long costMicros) {
         synchronized (this) {
-            ObjectNode days = (ObjectNode) root.with("days");
-            ObjectNode day = days.with(today());
-            ObjectNode n = day.with(userId);
+            ObjectNode days = root.with("days");
+            ObjectNode day = days.with(date);
+            ObjectNode previous = day.with(userId);
+            ObjectNode n = previous.deepCopy();
             n.put("requests", n.path("requests").asLong(0) + units);
             n.put("inputTokens", n.path("inputTokens").asLong(0) + inputTokens);
             n.put("outputTokens", n.path("outputTokens").asLong(0) + outputTokens);
             n.put("costMicros", n.path("costMicros").asLong(0) + costMicros);
-            write();
+            day.set(userId, n);
+            try {
+                write();
+            } catch (RuntimeException e) {
+                day.set(userId, previous);
+                throw e;
+            }
         }
     }
 

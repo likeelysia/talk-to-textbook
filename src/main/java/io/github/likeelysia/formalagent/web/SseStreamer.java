@@ -85,7 +85,7 @@ public class SseStreamer {
      * 额外接收断开通知:心跳发送失败时说明客户端已经走了,通知上层把取消标记置位,
      * 让模型读循环在下一次检查时停手。
      */
-    public void start(SseEmitter emitter, Consumer<SseEmitter> work, Runnable onDisconnect) {
+    public boolean start(SseEmitter emitter, Consumer<SseEmitter> work, Runnable onDisconnect) {
         AtomicReference<ScheduledFuture<?>> heartbeatRef = new AtomicReference<>();
         ScheduledFuture<?> heartbeat = pinger.scheduleAtFixedRate(() -> {
             try {
@@ -121,12 +121,14 @@ public class SseStreamer {
         };
         try {
             workers.execute(task);
+            return true;
         } catch (RejectedExecutionException e) {
             heartbeat.cancel(false);
             log.warn("流式问答排队已满(workers={}, queue={}),拒绝新请求", streamWorkers, streamQueue);
             quiet(() -> sendEvent(emitter, "error",
                     Map.of("message", "当前请求较多,请稍后再试")));
             quiet(emitter::complete);
+            return false;
         }
     }
 
