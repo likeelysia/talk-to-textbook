@@ -39,9 +39,30 @@
     .foot { margin-top: 18px; display:flex; justify-content:space-between; font-size:12px; color:var(--muted); }
     a { color:#6d5632; text-decoration:none; }
     a:hover { text-decoration:underline; }
+html{background:#101b14}
+body{min-height:100svh;overflow-x:clip;--pt:48px;--pb:48px;position:relative;isolation:isolate}
+.stage{position:relative;width:min(92vw,380px);margin:var(--pt) 0 var(--pb);perspective:1550px;perspective-origin:50% 45%;z-index:2}
+.binding{width:100%;position:relative;transform-style:preserve-3d}
+.card{width:100%;position:relative}
+.scene{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+button:focus-visible,a:focus-visible{outline:2px solid #c69853;outline-offset:4px}
+input{transition:border-color .2s,box-shadow .22s,background-color .25s}
+input:focus{background-color:#fffdf6;box-shadow:0 0 0 3px #c69b5132,0 4px 12px #d7ab5b1a}
+.card button{transition:transform .22s,background .2s;position:relative;overflow:hidden}
+.card button:active{transform:scale(.975)}
+.card button:before{position:absolute;content:"";width:45%;height:100%;top:0;left:-50%;transform:skewX(-20deg);background:linear-gradient(90deg,transparent,#f8e3a449,transparent);pointer-events:none}
+@media(hover:hover){.card button:hover:before{animation:gleam .8s ease-out}}
+.card button:disabled:before{animation:gleam 1s ease-in-out infinite}
+@keyframes gleam{to{left:120%}}
+body{background:radial-gradient(ellipse at 50% 44%,#2c493b,#11271f 57%,#081611)}
+@media(max-width:500px){.stage{width:min(89vw,380px)}.card{padding:26px 23px 22px}input{font-size:16px}.foot{font-size:11px}h1{font-size:22px}}
+@media(prefers-reduced-motion:reduce){*,*:before{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
+<div class="scene" aria-hidden="true"><canvas></canvas></div>
+<div class="stage"><div class="binding">
 <main class="card">
     <div class="brand">
         <svg viewBox="0 0 40 40" fill="none" aria-hidden="true">
@@ -68,6 +89,7 @@
         <span>PRIVATE STUDY ROOM</span>
     </div>
 </main>
+</div></div>
 <script>
     const params = new URLSearchParams(location.search);
     const error = document.getElementById('error');
@@ -136,6 +158,124 @@
             error.hidden = false;
         }
     });
+</script>
+<script>
+(() => {
+const $=q=>document.querySelector(q), card=$('.card'), stage=$('.stage'), binding=$('.binding');
+const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+let raf=0,begin=0,tx=0,ty=0,sx=0,sy=0,fade=1;
+const cv=$('canvas'),ctx=cv.getContext('2d')
+let w,h,cx,cy,rx,ry,space,stars=[],modeActive=!reduced.matches;
+const formula=['∫₀¹ x² dx','a² + b² = c²','F = ma','π','E = mc²','lim','sin θ','∞','∑','x² + y²','f ′(x)','√2','Δt','eⁱπ + 1 = 0','λ','θ'];
+function size(){
+ const b=cv.getBoundingClientRect(),s=stage.getBoundingClientRect(),dpr=Math.min(1.7,devicePixelRatio)
+ w=b.width;h=b.height
+ cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0)
+ cx=w*.5;cy=s.top-b.top+s.height*.5;rx=Math.min(w*.42,675);ry=Math.min(350,h*.422);space=w<650
+ let seed=3721;const rand=()=>((seed=seed*16807%2147483647)/2147483647)
+ stars=Array.from({length:Math.round(w*h/3600)},()=>[rand()*w,rand()*h,rand(),rand()])
+ if(!modeActive)draw(5)
+}
+const clamp=x=>Math.min(1,Math.max(x,0))
+function dot(x,y,r,alpha,glow){
+ ctx.globalAlpha=clamp(alpha);ctx.fillStyle='#ffedb2'
+ if(glow){
+ const g=ctx.createRadialGradient(x,y,0,x,y,r*6)
+ g.addColorStop(0,'#fff8cb');g.addColorStop(.25,'#ffd76979');g.addColorStop(1,'#f2a94600')
+ ctx.fillStyle=g;ctx.fillRect(x-r*6,y-r*6,r*12,r*12);ctx.fillStyle='#fff5cd'
+ }
+ ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill()
+}
+function orbit(a,i,z=1){
+ const t=[-.38,.39,-.12][i],u=Math.cos(a)*rx*[1,.92,1.21][i]*z,v=Math.sin(a)*ry*[.69,.84,1.01][i]*z;
+ return [cx+u*Math.cos(t)-v*Math.sin(t)+sx*20,cy+v*Math.cos(t)+u*Math.sin(t)+sy*22]
+}
+let clock=0,stamp=0;
+function draw(elapsed){
+
+ ctx.clearRect(0,0,w,h);ctx.save()
+ const t=clock,enter=1-(1-clamp((elapsed-.18)/1.36))**3
+ for(const [x,y,u,v] of stars)dot(x+sx*7,y+sy*6,.35+u*1.18,fade*enter*(.14+.74*v)*(.75+.25*Math.sin(t+u*62)),u>.96)
+ for(let i=0;i<3;i++){
+ const a=t*(i%2?.09:-.08)+[.34,2.77,4.8][i],rot=[-.38,.39,-.12][i],x=rx*[1,.92,1.21][i],y=ry*[.69,.84,1.01][i]
+ ctx.save();ctx.translate(cx+sx*20,cy+sy*22);ctx.rotate(rot)
+ ctx.globalAlpha=fade*enter;ctx.lineWidth=.9;ctx.strokeStyle=i===2?'#e6d19a45':'#e9d2906b'
+ ctx.beginPath();ctx.ellipse(0,0,x,y,0,a,a+Math.PI*2*enter);ctx.stroke()
+ for(let j=0;j<2;j++){
+  const k=a+Math.PI*(j+enter*2),x1=x*Math.cos(k),y1=y*Math.sin(k)
+  dot(x1,y1,2+j,fade*enter,true)
+  if(j){ctx.strokeStyle='#ffdf9c';ctx.beginPath();ctx.arc(x1,y1,7,0,Math.PI*2);ctx.stroke()}
+ }
+ ctx.restore()
+ }
+ ctx.textAlign='center';ctx.textBaseline='middle'
+ if(space){
+ const labels=['E = mc²','∑','π','f ′(x)','√2','Δt']
+ ctx.font='italic 16px Georgia,serif';ctx.fillStyle='#e4d6a7';ctx.globalAlpha=fade*enter*.8
+ for(let i=0;i<6;i++){
+ const room=(h-stage.offsetHeight)*.5
+ if(room>70)ctx.fillText(labels[i],w*(.19+i%3*.31)+7*Math.sin(i+t*.35), (i<3?room*.54:h-room*.52)+Math.sin(i*2+t*.35)*13)
+ }
+ }
+ const placed=[];for(let i=0;!space&&i<formula.length;i++){
+ const f=clamp((elapsed-.05-i*.04)/1.18),p=1-(1-f)**3
+ let a=(i*2.39996+.15)+t*(i%2?.012:-.012)+(1-p)*1.66
+ const [x,y]=orbit(a,i%3,p*(i%2?.86:1.05))
+ const margin=formula[i].length*5.7+5
+ if(p>.93&& (x<margin||x>w-margin||y<18||y>h-16||placed.some(([u,v,l])=>Math.abs(u-x)<l+margin&&Math.abs(y-v)<41)))continue
+ placed.push([x,y,margin])
+ ctx.save();ctx.translate(x,y);ctx.rotate(Math.sin(i*3)*.18)
+ ctx.font='italic '+(space?14:17+i%4*2)+'px Georgia,serif'
+ ctx.fillStyle=i%3?'#f1d696':'#e6eed5';ctx.globalAlpha=fade*p*(i%3?.69:.46)
+ ctx.fillText(formula[i],0,0);ctx.restore()
+ }
+ ctx.restore()
+}
+function typing(){
+ const focused=document.activeElement;
+ return focused.matches('input') && focused.value.length>0;
+}
+function tick(now){
+ if(!modeActive||document.hidden)return
+ if(now-stamp>31){
+ const dt=Math.min(.06,(now-stamp)/1000);stamp=now
+ clock+=dt*(typing()?0:1)
+ sx+=(tx-sx)*.065;sy+=(ty-sy)*.065;
+ fade+=((typing()?.39:1)-fade)*.13
+ draw((now-begin)/1000)
+ }
+ if(typing()&&fade<.391&&now-begin>2000)return
+ raf=requestAnimationFrame(tick)
+}
+
+function wake(){
+ cancelAnimationFrame(raf);
+ if(modeActive&&!document.hidden)raf=requestAnimationFrame(tick)
+}
+function start(){
+ begin=performance.now();modeActive=!reduced.matches;size();wake();
+ if(!modeActive||!binding.animate)return;
+ const easing='cubic-bezier(.2,.76,.21,1)';
+ binding.animate([{opacity:0,transform:'translateZ(-240px) rotateX(15deg)'},{opacity:1,transform:'none'}],{duration:935,delay:80,easing,fill:'backwards'});
+ for(const p of card.querySelectorAll('.brand path')){
+  const l=p.getTotalLength();
+  p.animate([{strokeDasharray:l,strokeDashoffset:l,opacity:.1},{strokeDasharray:l,strokeDashoffset:0,opacity:1}],{duration:840,delay:390,easing,fill:'backwards'})
+ }
+}
+if(!ctx)return;
+$('form').addEventListener('input',wake);
+$('form').addEventListener('focusin',wake);
+$('form').addEventListener('focusout',wake);
+window.addEventListener('pointermove',e=>{
+ if(e.pointerType!=='mouse'||typing())return;
+ tx=e.clientX/innerWidth-.5;ty=e.clientY/innerHeight-.5;
+},{passive:true});
+if(window.ResizeObserver)new ResizeObserver(()=>{size();wake()}).observe(cv.parentElement);
+else window.addEventListener('resize',()=>{size();wake()});
+document.addEventListener('visibilitychange',wake);
+reduced.onchange=start;
+start();
+})();
 </script>
 </body>
 </html>

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Talk to Textbook · 教材问答</title>
     <link rel="stylesheet" href="/style.css?v=20261209-compact">
-    <link rel="stylesheet" href="/study-images.css?v=20261110-mobile">
+    <link rel="stylesheet" href="/study-images.css?v=20261218-math">
     <!-- 公式(KaTeX)+ 样式,和字体一起放在本地,断网也能用 -->
     <link rel="stylesheet" href="/vendor/katex/katex.min.css">
 <link rel="stylesheet" href="/study-theme.css?v=20261209-compact">
@@ -58,7 +58,7 @@
             <div id="thumbs" class="thumbs"></div>
             <div class="preview-bar">
                 <span id="imgCount" class="muted small">0 / 10</span>
-                <span class="muted small">点击图片查看大图</span>
+                <span class="muted small"><select aria-label="识图确认方式" id="readMode"><option value="auto">10 秒后复核</option><option value="manual">手动确认</option><option value="fast">快速提问</option></select></span>
                 <span id="previewMsg" class="hint"></span>
                 <button id="clearImages" type="button" class="link-btn">清空全部</button>
             </div>
@@ -186,9 +186,9 @@
     <div class="image-preview-stage"><img id="imagePreviewFull" alt=""></div>
     <button id="zoomImagePreview" type="button">查看原尺寸</button>
 </dialog>
-<script src="/study-images.js?v=20261110-mobile"></script>
+<script src="/study-images.js?v=20261218-math"></script>
 <script src="/vendor/katex/katex.min.js"></script>
 <script src="/vendor/marked.min.js"></script>
-<script src="/app.js?v=20261209-fixed"></script>
+<script src="/app.js?v=20261218-math2"></script>
 </body>
 </html>

@@ -583,3 +583,55 @@ footer {
         display:none
     }
 }
+
+body{position:relative;isolation:isolate;background:radial-gradient(ellipse 61% 72% at 74% 48%,#393724 0,#20251c 48%,#161c19 84%,#131a17 100%)}
+#night{position:absolute;inset:0;background:black;pointer-events:none;z-index:8}
+#skip{position:fixed;right:5%;bottom:3%;z-index:9;color:#e9d8ba;letter-spacing:.15em}
+.lamp-control{touch-action:none;cursor:grab}
+.lamp-control:active{cursor:grabbing}
+.intro .eyebrow,.intro h1,.intro .subtitle,.entrance,.pull,.light,.formula{animation:none!important;transition:none}
+.pull{transform-origin:740px 255px}
+.mote{animation:drift var(--period) var(--offset) ease-in-out infinite}
+@keyframes drift{0%,100%{opacity:0;transform:translate(-6px,14px)}40%{opacity:.8}75%{opacity:.3}100%{transform:translate(8px,-31px)}}
+#flare,#glint{opacity:0}
+.shell{display:flex;flex-direction:column;justify-content:space-between}
+main{min-height:0;flex:1}
+header{height:clamp(74px,11svh,116px)}
+footer{min-height:clamp(58px,9svh,96px)}
+.scene{width:min(127%,98svh);justify-self:center;margin:0 0 0 -5%}
+.intro{padding:20px 0 32px}
+h1{font-size:clamp(32px,3.55vw,54px);letter-spacing:.04em}
+.scene-note{bottom:1%}
+@media(min-width:901px) and (max-height:630px){
+ .eyebrow,h1,.subtitle{margin-bottom:16px}h1{font-size:min(3.5vw,8svh)}
+}
+@media(max-width:900px){
+ body{background:radial-gradient(ellipse 76% 50% at 67% 28%,#3a3623 0,#20251c 47%,#151c19 94%)}
+ main{grid-template-columns:minmax(0,1fr);align-content:center}
+ .scene{grid-row:1;width:min(116%,58svh);margin:-9% 0 0}
+ .scene-note{display:none}
+ .intro{padding:clamp(16px,3svh,35px) 0 18px}
+ .subtitle br{display:block}
+ h1{font-size:clamp(26px,8.45vw,43px);margin:0 0 14px}
+ .subtitle{max-width:100%;letter-spacing:.35px;margin-bottom:20px;line-height:1.85}
+ .eyebrow{margin-bottom:14px}
+ .small-note{margin:13px 0 0}
+ header{height:72px}footer{min-height:58px;padding:5px 0}
+ .edition{letter-spacing:1.5px}
+}
+@media(max-width:450px){
+ .brand{gap:6px}.brand svg{width:27px}.edition{font-size:7px;letter-spacing:1px}.top-note{gap:5px}
+ .footer-left{letter-spacing:0}.actions{gap:14px}.footer-line{width:12px}
+ .scene{width:min(116%,53svh)}
+ .intro{padding:12px 0 20px}
+}
+@media(max-width:380px),(max-width:900px) and (max-height:740px){
+ header{height:60px}.eyebrow{margin-bottom:10px}
+ h1{margin-bottom:10px}.subtitle{margin-bottom:14px;font-size:11px}
+ .small-note{margin-top:10px}.scene{width:min(116%,50svh)}
+ .footer-line{display:none}
+}
+
+
+#skip{bottom:4.5%;min-height:44px}
+body:not(.motion-ready) .formula{opacity:1}

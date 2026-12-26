@@ -85,6 +85,12 @@ public class UserAccessFilter extends OncePerRequestFilter {
         if (path.matches("/api/conversations/[A-Za-z0-9_-]{1,40}/memory-scope")) {
             return "PUT".equals(m);
         }
+        if (path.equals("/api/agent/solve-images")) return "POST".equals(m) && isJson(r.getContentType());
+        if (path.equals("/api/agent/read-image")) {
+            String type = r.getContentType();
+            return "POST".equals(m) && type != null
+                    && "multipart/form-data".equalsIgnoreCase(type.split(";", 2)[0].trim());
+        }
         if (path.equals("/api/agent")) {
             String type = r.getContentType();
             boolean multipart = type != null

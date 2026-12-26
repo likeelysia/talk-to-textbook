@@ -17,3 +17,19 @@
 #imagePreviewDialog.original-size #imagePreviewFull { max-width: none; max-height: none; margin: 0; }
 #zoomImagePreview { margin-top: 10px; }
 @media (max-width: 860px) { .study-page #previews { padding: 10px 14px 0; } }
+
+#readMode { font:inherit; background:#fffdf7; color:#29483a; border:1px solid #ccc6b5; border-radius:6px; padding:4px; }
+#mathReview { position:fixed; inset:0; margin:auto; width:min(94vw,760px); max-height:94vh; max-height:94dvh; padding:0; border:none; border-radius:16px; background:#fffdf7; color:#29483a; }
+#mathReview::backdrop { background:#10271fc2; }
+#mathReview .reviewBody { padding:16px; overflow-wrap:anywhere; }
+#mathReview .photo { overflow:auto; max-height:31vh; background:#eeeade; margin:10px 0; }
+#mathReview img { display:block; margin:auto; max-height:30vh; max-width:100%; cursor:zoom-in; }
+#mathReview img.large { max-width:none; max-height:none; width:200%; cursor:zoom-out; }
+#mathReview textarea { width:100%; box-sizing:border-box; padding:9px; font:16px/1.5 monospace; color:#213b2d; background:white; border:1px solid #cfc9b6; border-radius:7px; }
+#mathReview .rendered { overflow:auto; padding:6px 0; max-height:23vh; }
+#mathReview footer { position:sticky; bottom:0; padding:10px 14px; background:#f4f0e6; text-align:left; }
+#mathReview .actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+#mathReview button { padding:9px; border:1px solid #c7c1ac; border-radius:8px; color:#29483a; background:#fffdf7; font-size:14px; }
+#mathReview .accept { margin-left:auto; background:#29483a; color:white; }
+#mathReview button:disabled { opacity:.55; }
+#mathReview .notice { font-size:14px; line-height:1.5; }

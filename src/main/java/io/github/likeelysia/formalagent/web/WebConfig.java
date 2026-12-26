@@ -31,6 +31,6 @@ public class WebConfig implements WebMvcConfigurer {
                         "/api/knowledge/vectors/**");
         // 收费模型入口:每个会话/IP 每分钟限流
         registry.addInterceptor(rateLimitInterceptor)
-                .addPathPatterns("/api/agent", "/api/agent/stream", "/api/vocab/explain");
+                .addPathPatterns("/api/agent", "/api/agent/stream", "/api/agent/read-image", "/api/agent/solve-images", "/api/vocab/explain");
     }
 }

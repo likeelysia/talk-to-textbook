@@ -184,4 +184,27 @@ class AgentControllerTest {
         assertThatThrownBy(() -> controller.agent(new AgentController.AgentRequest("  ", null)))
                 .isInstanceOf(AgentException.class);
     }
+    @Test
+    void reviewedImageUsesCorrectionAndOwner() throws Exception {
+        CurrentUser user = org.mockito.Mockito.mock(CurrentUser.class);
+        when(user.id(null)).thenReturn("student");
+        var api = new AgentController(assistant, vision, fileStorage, conversations, null, user);
+        Path file = Path.of("student", "math.jpg");
+        when(fileStorage.store(eq("student"), eq("math.jpg"), any())).thenReturn(file);
+        when(fileStorage.resolve("student", "math.jpg")).thenReturn(file);
+        when(vision.ask(eq(file), anyString())).thenReturn("x^2", "x^3");
+        var first = api.readImage(null, image("math.jpg"), null, "default");
+        assertThat(first.text()).isEqualTo("x^2");
+        var second = api.readImage(null, null, first.name(), "default");
+        assertThat(second.text()).isEqualTo("x^3");
+        when(assistant.ask(anyString(), anyString(), anyString(), org.mockito.ArgumentMatchers.anyList()))
+                .thenReturn(new AssistantService.Turn(new AgentResult("ok", List.of(), 1), "default"));
+        var corrected = new AgentController.Reading(first.name(), "x^4");
+        api.solveImages(null, new AgentController.ImageQuestion(List.of(corrected), "求导", "default"));
+        verify(assistant).ask(eq("default"), org.mockito.ArgumentMatchers.contains("x^4"),
+                eq("求导"), eq(List.of("/api/images/student/math.jpg")));
+        verify(fileStorage, times(2)).resolve("student", "math.jpg");
+        assertThatThrownBy(() -> api.solveImages(null, new AgentController.ImageQuestion(
+                java.util.Collections.nCopies(11, corrected), "", "default"))).isInstanceOf(AgentException.class);
+    }
 }

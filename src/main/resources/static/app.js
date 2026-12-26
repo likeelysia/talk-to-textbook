@@ -46,8 +46,8 @@ pickLabel.addEventListener('keydown', event => {
 
 const MAX_IMAGES = 10;                       // 一次最多几张(和后端 AgentController.MAX_IMAGES 保持一致)
 const MAX_RAW_BYTES = 20 * 1024 * 1024;      // 单张原图上限 20MB
-const MAX_EDGE = 1280;                       // 压缩后长边上限(像素)
-const JPEG_QUALITY = 0.85;                   // 压缩质量
+const MAX_EDGE = 2560;                       // 压缩后长边上限(像素)
+const JPEG_QUALITY = 0.95;                   // 压缩质量
 const KEEP_AS_IS_BYTES = 512 * 1024;         // 又小又不超长边的图,不折腾,原样发
 
 /**
@@ -474,7 +474,10 @@ async function compressImage(file) {
         const canvas = document.createElement('canvas');
         canvas.width = w;
         canvas.height = h;
-        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
 
         const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', JPEG_QUALITY));
         if (!blob || blob.size >= file.size) return file;      // 压完反而更大?那就用原图
@@ -868,7 +871,7 @@ formEl.addEventListener('submit', async (e) => {
     const submitOp = beginUserOp();
     try {
         if (filesToSend.length) {
-            await answerByImages(filesToSend, question);    // 图片要先逐张识别,仍走老接口
+            await answerByImages(filesToSend, question);    // 逐张识别后一起回答
         } else if (!window.ReadableStream || !window.TextDecoder) {
             await answerByText(question, webSearch);                   // 浏览器太老,退化成一次性返回
         } else {
@@ -1114,7 +1117,18 @@ async function answerByImages(filesToSend, question) {
 
     setStreaming(true);
     try {
-        const result = await askImages(filesToSend, question);
+        const mode = document.getElementById('readMode').value;
+        const result = mode === 'fast' ? await askImages(filesToSend, question)
+            : await reviewedImages(filesToSend, question, op, msg => {
+                clearInterval(timer);
+                bubble.textContent = msg;
+            });
+        if (!opAlive(op)) return;
+        if (!result) {
+            bubble.className = 'bubble bot';
+            bubble.textContent = '已取消解答，本次提问未加入对话记录。';
+            return;
+        }
         bubble.className = 'bubble bot';
         bubble.innerHTML = renderAnswer(result);
     } catch (err) {
@@ -1147,6 +1161,143 @@ async function askText(question, webSearch) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ question, conversationId: currentConversationId, webSearch })
+    });
+}
+
+async function reviewedImages(files, question, op, progress) {
+    const conversationId = currentConversationId;
+    const alive = () => opAlive(op) && conversationId === currentConversationId;
+    const images = [];
+    const auto = document.getElementById('readMode').value === 'auto';
+    for (const file of files) {
+        const label = '第 ' + (images.length + 1) + ' / ' + files.length + ' 张';
+        const read = async name => {
+            if (!alive()) throw new IdentityChangedError();
+            const data = new FormData();
+            if (name) data.append('name', name);
+            else data.append('file', file);
+            data.append('conversationId', conversationId);
+            return apiJson('/api/agent/read-image', { method: 'POST', body: data });
+        };
+        progress('正在转写' + label + '…');
+        const first = await read();
+        if (!alive()) return null;
+        progress('正在核对' + label);
+        const text = await reviewReading(file, first.text, label, auto, alive, () => read(first.name));
+        if (!text || !alive()) return null;
+        images.push({ name: first.name, text });
+    }
+    progress('正在根据核对后的题目解答…');
+    return apiJson('/api/agent/solve-images', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId, question, images })
+    });
+}
+
+// 仅消除公式排版差异，保留正文、运算符、上下标及多位数的分组。
+function readingKey(raw) {
+    const { text, found } = extractMath(raw.trim());
+    return JSON.stringify([text, found.map(({ tex }) => {
+        if (/\\(?:text|verb|operatorname)|%/.test(tex)) return tex;
+        return tex.replace(/([_^])\s*\{([a-zA-Z0-9])\}/g, '$1$2')
+            .match(/\\[a-zA-Z]+|\\.|[^\s]/gu)?.filter(t => !['\\displaystyle', '\\,', '\\;'].includes(t));
+    })]);
+}
+
+function reviewReading(file, initial, label, auto, alive, reread) {
+    const dialog = document.createElement('dialog');
+    dialog.id = 'mathReview';
+    dialog.setAttribute('aria-label', '核对题目');
+    dialog.innerHTML = '<div class="reviewBody"><strong></strong> · 点图片放大'
+        + '<div class="photo"><img alt="上传的题目"></div>'
+        + '<label>核对题目，可直接修改<textarea rows="4" maxlength="16000"></textarea></label>'
+        + '<div class="rendered"></div><div class="alternative" hidden><b>复核结果</b>'
+        + '<div class="rendered"></div><button>采用复核结果</button></div></div>'
+        + '<footer><div class="notice" role="status"></div><div class="actions">'
+        + '<button autofocus class="cancel">取消</button><button class="pause">暂停</button>'
+        + '<button class="retry">重新识别</button><button class="accept">确认继续</button></div></footer>';
+    const get = selector => dialog.querySelector(selector);
+    const input = get('textarea'), img = get('img'), notice = get('.notice');
+    const pause = get('.pause'), retry = get('.retry'), alt = get('.alternative');
+    const url = URL.createObjectURL(file);
+    img.src = url;
+    input.value = initial;
+    get('strong').textContent = label;
+    document.body.append(dialog);
+    return new Promise(resolve => {
+        let done = false, busy = false, seconds = 10, running = auto, touched = false;
+        function finish(value) {
+            if (done) return;
+            done = true;
+            clearInterval(timer);
+            dialog.remove();
+            URL.revokeObjectURL(url);
+            resolve(value);
+        }
+        function stop(message) {
+            running = false;
+            pause.hidden = true;
+            notice.textContent = message;
+        }
+        function hold() {
+            touched = true;
+            stop('已暂停自动提交，请核对后确认。');
+        }
+        function render() {
+            get('.rendered').innerHTML = renderRichText(input.value);
+            get('.accept').disabled = !input.value.trim() || input.value.length > 16000;
+        }
+        function countdown() {
+            notice.textContent = seconds + ' 秒后自动复核，结果一致将继续。复核另计 1 次识图。';
+        }
+        async function check(automatic) {
+            if (busy || done || !alive()) return;
+            busy = retry.disabled = true;
+            stop('正在复核原图，可随时修改或取消…');
+            try {
+                const other = await reread();
+                if (done || !alive()) return;
+                const same = readingKey(input.value) === readingKey(other.text);
+                if (automatic && same && !touched && !document.hidden && !other.text.includes('待确认'))
+                    return finish(input.value.trim());
+                alt.hidden = same;
+                if (!same) {
+                    get('.alternative .rendered').innerHTML = renderRichText(other.text);
+                    get('.alternative button').onclick = () => {
+                        input.value = other.text;
+                        alt.hidden = true;
+                        render();
+                        stop('已采用复核结果，请确认。');
+                    };
+                }
+                stop(same ? '两次结果一致，请手动确认。' : '两次结果不同，请对照下方复核结果，修改后再确认。');
+            } catch (err) {
+                if (!alive() || err instanceof IdentityChangedError) return finish(null);
+                stop('复核失败，已保留原文。可手动确认或重试。');
+            } finally {
+                busy = retry.disabled = false;
+            }
+        }
+        const timer = setInterval(() => {
+            if (!alive()) return finish(null);
+            if (!running || document.hidden) return;
+            if (--seconds <= 0) check(true);
+            else countdown();
+        }, 1000);
+        get('.cancel').onclick = () => finish(null);
+        dialog.oncancel = e => { e.preventDefault(); finish(null); };
+        get('.accept').onclick = () => finish(input.value.trim());
+        retry.onclick = () => check(false);
+        pause.onclick = hold;
+        img.onclick = () => { hold(); img.classList.toggle('large'); };
+        input.onfocus = hold;
+        input.oninput = () => { hold(); render(); };
+        render();
+        if (!auto || initial.includes('待确认') || get('.accept').disabled)
+            stop('请核对后确认。重新识别另计 1 次识图。');
+        else countdown();
+        if (dialog.showModal) dialog.showModal();
+        else dialog.setAttribute('open', '');
     });
 }
 
