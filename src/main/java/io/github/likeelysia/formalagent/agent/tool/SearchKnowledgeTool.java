@@ -40,7 +40,7 @@ public class SearchKnowledgeTool implements Tool {
     @Override
     public String execute(Map<String, Object> args) {
         String query = Tool.strArg(args, "query");
-        if (query.isBlank()) return "query 不能为空";
+        if (query.isBlank()) throw new IllegalArgumentException("query 不能为空");
         int topK = Tool.intArg(args, "top_k", 5);
         return Tool.format(store.search(query, topK));
     }

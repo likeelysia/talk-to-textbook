@@ -9,7 +9,6 @@ import io.github.likeelysia.formalagent.llm.dto.AgentMessage;
 import io.github.likeelysia.formalagent.memory.CoreMemoryStore;
 import io.github.likeelysia.formalagent.memory.LongTermMemory;
 import io.github.likeelysia.formalagent.memory.ShortTermMemory;
-import java.util.ArrayList;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -141,96 +140,11 @@ public class AssistantService {
             log.info("会话 {} 的滚动摘要已更新(并进 {} 条旧消息)", id, evicted);
         }
 
-        // 所有层放进同一个预算:核心档案 > 长期记忆 > 摘要 > 最近几轮;超了先丢低相关/最旧的
-        List<AgentMessage> history = assembleWithinBudget(core, recalled, context.messages(),
-                modelQuestion == null ? 0 : modelQuestion.length());
-
-        AgentResult result = webSearch
-                ? (sink == null ? agent.run(modelQuestion, history, true)
-                                : agent.runStream(modelQuestion, history, sink, true))
-                : (sink == null)
-                ? agent.run(modelQuestion, history)
-                : agent.runStream(modelQuestion, history, sink);
+        AgentService.Context memory = new AgentService.Context(core, recalled, context.messages(),
+                maxContextChars - reserveChars);
+        AgentResult result = agent.ask(modelQuestion, memory, sink, webSearch);
         Conversation recorded = conversations.record(id, displayQuestion, result.answer(), result.trace(), images);
         longTerm.maybeExtract(recorded);          // 攒够几轮就在后台提炼一次(不占用户等答案的时间)
         return new Turn(result, id);
-    }
-
-    /**
-     * 把所有层塞进同一个预算:核心档案 → 长期记忆 → 摘要 → 最近几轮。
-     *
-     * <p>顺序就是优先级:预算不够时先不注入长期记忆,再丢摘要,最后从最旧的轮次开始丢;
-     * 当前提问单独占预算、永远保留。第一版按字符估算(偏保守),不是精确 token 计数。
-     */
-    private List<AgentMessage> assembleWithinBudget(AgentMessage core, AgentMessage recalled,
-                                                    List<AgentMessage> contextMessages, int questionChars) {
-        int limit = Math.max(800, maxContextChars - reserveChars - Math.max(0, questionChars));
-        List<AgentMessage> out = new ArrayList<>();
-        int used = 0;
-
-        if (core != null) {
-            out.add(core);
-            used += length(core);
-        }
-        if (recalled != null) {
-            if (used + length(recalled) <= limit) {
-                out.add(recalled);
-                used += length(recalled);
-            } else {
-                log.info("上下文预算不足,本轮不注入长期记忆");
-            }
-        }
-
-        int start = 0;
-        if (!contextMessages.isEmpty() && "system".equals(contextMessages.get(0).role())) {
-            AgentMessage summary = contextMessages.get(0);
-            if (used + length(summary) <= limit) {
-                out.add(summary);
-                used += length(summary);
-            } else {
-                log.info("上下文预算不足,本轮不注入摘要");
-            }
-            start = 1;
-        }
-
-        List<List<AgentMessage>> turns = splitTurns(contextMessages.subList(start, contextMessages.size()));
-        List<List<AgentMessage>> kept = new ArrayList<>();
-        int remaining = Math.max(0, limit - used);
-        for (int i = turns.size() - 1; i >= 0; i--) {
-            int turnLength = turns.get(i).stream().mapToInt(AssistantService::length).sum();
-            if (turnLength <= remaining) {
-                kept.add(0, turns.get(i));
-                remaining -= turnLength;
-            } else {
-                break;
-            }
-        }
-        if (kept.isEmpty() && !turns.isEmpty()) {
-            // 预算再紧,也至少留最近一轮 —— 否则模型不知道"刚才在说什么"
-            kept.add(turns.get(turns.size() - 1));
-            log.warn("上下文预算不足,只保留了最近一轮历史");
-        }
-        for (List<AgentMessage> turn : kept) {
-            out.addAll(turn);
-        }
-        if (kept.size() < turns.size()) {
-            log.info("上下文预算不足,丢掉了 {} 轮较旧历史", turns.size() - kept.size());
-        }
-        return out;
-    }
-
-    private static List<List<AgentMessage>> splitTurns(List<AgentMessage> messages) {
-        List<List<AgentMessage>> turns = new ArrayList<>();
-        for (AgentMessage message : messages) {
-            if ("user".equals(message.role()) || turns.isEmpty()) {
-                turns.add(new ArrayList<>());
-            }
-            turns.get(turns.size() - 1).add(message);
-        }
-        return turns;
-    }
-
-    private static int length(AgentMessage message) {
-        return message.content() == null ? 0 : message.content().length();
     }
 }

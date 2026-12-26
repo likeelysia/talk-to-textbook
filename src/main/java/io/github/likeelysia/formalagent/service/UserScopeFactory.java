@@ -78,12 +78,12 @@ public class UserScopeFactory {
         MemoryStore store = new MemoryStore(mapper, memoryDir, config.embedding().model());
         MemoryConflictStore conflicts = new MemoryConflictStore(
                 mapper, memoryDir.resolve("conflicts.json"));
+        CoreMemoryStore core = new CoreMemoryStore(memoryDir.resolve("core.md").toString(), coreMaxChars);
         LongTermMemory memory = new LongTermMemory(
                 store, extractor, embedder, conversations, config.memory().longTerm(),
-                executor, reconciler, conflicts);
+                executor, reconciler.forCore(core), conflicts);
         memory.setCommitLock(commitLock);
         memory.setRecallMinScore(recallMinScore);
-        CoreMemoryStore core = new CoreMemoryStore(memoryDir.resolve("core.md").toString(), coreMaxChars);
         // ownerId 来自 Controller 的登录身份，只在构造工具时绑定，模型参数里没有账号。
         AgentService scopedAgent = agent.withAdditionalTool(new ReadVocabNotebookTool(vocabNotebooks.of(ownerId), mapper));
         AssistantService assistant = new AssistantService(

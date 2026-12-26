@@ -1,10 +1,10 @@
 package io.github.likeelysia.formalagent.memory;
 
-import io.github.likeelysia.formalagent.chat.Message;
+import io.github.likeelysia.formalagent.agent.PythonWorker;
 import io.github.likeelysia.formalagent.conversation.ChatMessage;
 import io.github.likeelysia.formalagent.llm.LlmClient;
 import io.github.likeelysia.formalagent.prompt.Prompts;
-import java.util.ArrayList;
+import java.util.Map;
 import java.util.List;
 import org.springframework.stereotype.Component;
 
@@ -28,23 +28,14 @@ public class LlmSessionSummarizer implements SessionSummarizer {
 
     @Override
     public String summarize(String previousSummary, List<ChatMessage> evicted) {
-        List<Message> messages = new ArrayList<>();
-        messages.add(new Message("system", Prompts.get("session-summarize")));
-        messages.add(new Message("user", payload(previousSummary, evicted)));
-        return llm.chat(messages);
+        return PythonWorker.memory("summarize",
+                Map.of("previous", previousSummary == null ? "" : previousSummary, "turns", dialogue(evicted)),
+                Prompts.get("session-summarize"), llm).asText();
     }
 
-    /** 给模型的输入:「已有摘要」+「这一段要被压掉的旧对话」。 */
-    private static String payload(String previousSummary, List<ChatMessage> evicted) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("【已有摘要】\n");
-        sb.append(previousSummary == null || previousSummary.isBlank() ? "(还没有)" : previousSummary);
-        sb.append("\n\n【这一段新的旧对话】\n");
-        for (ChatMessage m : evicted) {
-            sb.append(m.fromUser() ? "用户:" : "助手:")
-                    .append(m.content() == null ? "" : m.content())
-                    .append('\n');
-        }
-        return sb.toString();
+    record Line(boolean user, String text) {}
+
+    static List<Line> dialogue(List<ChatMessage> messages) {
+        return messages.stream().map(m -> new Line(m.fromUser(), m.content() == null ? "" : m.content())).toList();
     }
 }

@@ -157,6 +157,12 @@
 
     <!-- ========== 构建插件:打"可执行 jar" ========== -->
     <build>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+                <excludes><exclude>**/__pycache__/**</exclude><exclude>**/*.pyc</exclude></excludes>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>

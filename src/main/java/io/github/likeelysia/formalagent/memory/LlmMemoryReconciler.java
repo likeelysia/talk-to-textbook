@@ -1,13 +1,13 @@
 package io.github.likeelysia.formalagent.memory;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.core.type.TypeReference;
+import io.github.likeelysia.formalagent.agent.PythonWorker;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.github.likeelysia.formalagent.chat.Message;
 import io.github.likeelysia.formalagent.llm.LlmClient;
 import io.github.likeelysia.formalagent.prompt.Prompts;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
+import java.util.ArrayList;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,143 +48,42 @@ public class LlmMemoryReconciler implements MemoryReconciler {
     }
 
     @Override
+    public MemoryReconciler forCore(CoreMemoryStore core) {
+        return new LlmMemoryReconciler(llm, mapper, enabled, core);
+    }
+
+    record Neighbor(String id, String text, boolean pinned) {}
+    record Candidate(String text, List<Neighbor> near) {}
+
+    @Override
     public Map<Integer, Decision> decide(List<MemoryCandidate> candidates,
                                          List<List<MemoryEntry>> neighbors) {
-        if (!enabled || candidates == null || candidates.isEmpty()) {
-            return Map.of();
-        }
-        String raw;
-        try {
-            raw = llm.chat(List.of(
-                    new Message("system", Prompts.get("memory-reconcile")),
-                    new Message("user", payload(candidates, neighbors,
-                            coreMemory == null ? "" : coreMemory.read()))));
-        } catch (RuntimeException e) {
-            log.warn("记忆对账调用模型失败,本次退回旧合并逻辑:{}", e.getMessage());
-            return Map.of();
-        }
-        Map<Integer, Decision> decisions = parse(raw, candidates, neighbors);
-        if (!decisions.isEmpty()) {
-            log.info("记忆对账:{} 条候选得到 {} 个决策", candidates.size(), decisions.size());
-        }
-        return decisions;
-    }
-
-    /** 把候选、相似记忆和核心档案排成模型好读的文本。 */
-    private static String payload(List<MemoryCandidate> candidates, List<List<MemoryEntry>> neighbors,
-                                  String coreText) {
-        StringBuilder sb = new StringBuilder();
-        if (coreText != null && !coreText.isBlank()) {
-            sb.append("【核心档案(用户手工维护,不要修改它;只用来判断冲突)】\n")
-                    .append(coreText.strip()).append("\n\n");
-        }
-        sb.append("【候选记忆】\n");
+        if (!enabled || candidates == null || candidates.isEmpty()) return Map.of();
+        List<Candidate> items = new ArrayList<>();
         for (int i = 0; i < candidates.size(); i++) {
-            sb.append(i + 1).append(". ").append(candidates.get(i).text()).append('\n');
-            List<MemoryEntry> near = i < neighbors.size() ? neighbors.get(i) : List.of();
-            if (near.isEmpty()) {
-                sb.append("   相似记忆:（无）\n");
-            } else {
-                sb.append("   相似记忆:\n");
-                for (MemoryEntry entry : near) {
-                    sb.append("   - id=").append(entry.id())
-                            .append(" | pinned=").append(entry.pinned())
-                            .append(" | ").append(entry.text()).append('\n');
-                }
-            }
+            List<Neighbor> near = i >= neighbors.size() ? List.of() : neighbors.get(i).stream()
+                    .map(n -> new Neighbor(n.id(), n.text(), n.pinned())).toList();
+            items.add(new Candidate(candidates.get(i).text(), near));
         }
-        return sb.toString();
-    }
-
-    private Map<Integer, Decision> parse(String raw, List<MemoryCandidate> candidates,
-                                         List<List<MemoryEntry>> neighbors) {
-        if (raw == null || raw.isBlank()) {
-            return Map.of();
-        }
-        String json = stripFence(raw.strip());
         try {
-            JsonNode root = mapper.readTree(json);
-            if (root.isObject()) {
-                for (String key : List.of("decisions", "items", "results", "data")) {
-                    JsonNode wrapper = root.get(key);
-                    if (wrapper != null && wrapper.isArray()) {
-                        root = wrapper;
-                        break;
-                    }
-                }
-            }
-            if (!root.isArray()) {
-                log.warn("记忆对账返回不是数组,忽略:{}", abbreviate(raw));
-                return Map.of();
-            }
-
-            Map<Integer, Decision> out = new LinkedHashMap<>();
-            for (JsonNode node : root) {
-                int index = node.path("index").asInt(-1);
-                int candidateIndex = index - 1;           // Prompt 里从 1 开始
-                if (candidateIndex < 0 || candidateIndex >= candidates.size()) {
-                    continue;
-                }
-                String op = node.path("op").asText(node.path("operation").asText(""))
-                        .trim().toUpperCase(Locale.ROOT);
-                String targetId = node.path("targetId").asText(
-                        node.path("target_id").asText("")).trim();
-                String text = node.path("text").asText("").trim();
-
-                if (CORE_CONFLICT.equals(op)) {
-                    out.put(candidateIndex, new Decision(op, null, null));
-                    continue;
-                }
-                if (ADD.equals(op) || NOOP.equals(op)) {
-                    out.put(candidateIndex, new Decision(op, null, null));
-                    continue;
-                }
-                if (!UPDATE.equals(op) && !DELETE.equals(op)) {
-                    continue;
-                }
-                if (targetId.isEmpty() || !isNeighbor(targetId, neighbors, candidateIndex)) {
-                    continue;                          // 只允许动它看得见的旧记忆,防模型编 id
-                }
-                if (UPDATE.equals(op)) {
-                    if (text.isEmpty()) {
-                        continue;
-                    }
-                    if (text.length() > MemoryEntry.TEXT_MAX) {
-                        text = text.substring(0, MemoryEntry.TEXT_MAX);
-                    }
-                }
-                out.put(candidateIndex, new Decision(op, targetId, UPDATE.equals(op) ? text : null));
-            }
-            return out;
-        } catch (Exception e) {
-            log.warn("记忆对账返回解析失败({}),忽略:{}", e.getMessage(), abbreviate(raw));
+            var reply = PythonWorker.memory("reconcile", Map.of(
+                    "core", coreMemory == null ? "" : coreMemory.read(),
+                    "items", items, "maxChars", MemoryEntry.TEXT_MAX), Prompts.get("memory-reconcile"), llm);
+            Map<Integer, Decision> decisions = mapper.convertValue(reply, new TypeReference<>() {});
+            Map<Integer, Decision> safe = new LinkedHashMap<>();
+            decisions.forEach((index, d) -> {
+                if (index < 0 || index >= items.size() || d == null) return;
+                if (UPDATE.equals(d.op()) || DELETE.equals(d.op())) {
+                    if (items.get(index).near().stream().noneMatch(n -> n.id().equals(d.targetId()))) return;
+                    if (UPDATE.equals(d.op()) && (d.text() == null || d.text().isBlank()
+                            || d.text().length() > MemoryEntry.TEXT_MAX)) return;
+                } else if (!List.of(CORE_CONFLICT, NOOP, ADD).contains(d.op())) return;
+                safe.put(index, d);
+            });
+            return safe;
+        } catch (RuntimeException e) {
+            log.warn("记忆对账失败，使用本地合并规则");
             return Map.of();
         }
-    }
-
-    private static boolean isNeighbor(String targetId, List<List<MemoryEntry>> neighbors, int candidateIndex) {
-        if (candidateIndex >= neighbors.size()) {
-            return false;
-        }
-        for (MemoryEntry entry : neighbors.get(candidateIndex)) {
-            if (entry.id().equals(targetId)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static String stripFence(String raw) {
-        int start = raw.indexOf('[');
-        int end = raw.lastIndexOf(']');
-        if (start >= 0 && end > start) {
-            return raw.substring(start, end + 1);
-        }
-        return raw;
-    }
-
-    private static String abbreviate(String raw) {
-        String one = raw.replaceAll("\\s+", " ").strip();
-        return one.length() <= 160 ? one : one.substring(0, 160) + "…";
     }
 }

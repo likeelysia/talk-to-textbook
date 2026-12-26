@@ -5,6 +5,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 ![Status](https://img.shields.io/badge/status-early%20dev-orange)
+![Python](https://img.shields.io/badge/Python-3.9+-3776AB)
 ![Java](https://img.shields.io/badge/Java-17+-blue)
 ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5-6DB33F)
 
@@ -12,7 +13,10 @@
 
 ## 项目简介 / About
 
-**中文**:这是我学习 Java 后端 + AI Agent 开发过程中做的第一个开源项目。
+Python 负责编排模型和工具，Java 负责登录、模型网络请求、工具授权、流式输出和数据读写。
+从 [工作流源码](src/main/resources/python/workflow.py) 或 [离线练习](docs/python-agent.md) 开始。
+
+**中文**:这是我学习 Java 后端 + Python Agent 开发过程中做的第一个开源项目。
 它要把「教材」变成「可问答的知识库」:
 
 1. **入库**:把教材(PDF / 图片 / 文本)读进来 —— 扫描版 PDF 走 **OCR**(本地 RapidOCR 或视觉模型),
@@ -120,6 +124,7 @@ semantic (embedding) retrieval** over that knowledge base — with citations.
 
 | 项目 | 版本 | 说明 |
 |---|---|---|
+| Python | 3.9+ | Agent 使用标准库。Windows 默认 python，Linux 默认 python3，可使用 FA_AGENT_PYTHON 指定解释器路径 |
 | Java | 17+ | 编译 `release=17`,JDK 17 及以上均可 |
 | Maven | 3.9+ | 构建与依赖管理(含 Maven Wrapper) |
 | **Spring Boot** | **3.5.16** | 自动配置 / 可执行 jar / 内嵌日志(底层 Spring 6) |
@@ -140,6 +145,7 @@ semantic (embedding) retrieval** over that knowledge base — with citations.
 ### 前置要求(Prerequisites)
 
 - **JDK 17+**
+- **Python 3.9+**。脚本随 JAR 发布，启动时自动检查 Python。Docker 镜像已包含解释器。详见 [Python Agent 运行与实操](docs/python-agent.md)。
 - **Maven 3.9+**(或用自带的 `mvnw` / `mvnw.cmd`)
 - 环境变量:
   - **`DEEPSEEK_API_KEY`** —— 文本对话 / 提炼([platform.deepseek.com](https://platform.deepseek.com))
@@ -302,7 +308,7 @@ src/main/java/io/github/likeelysia/formalagent/
 ├── knowledge/  # KnowledgeItem / KnowledgeStore / JsonKnowledgeStore —— 知识库与向量检索
 ├── ocr/        # OcrEngine 接口 + VisionOcrEngine(远程视觉) / RapidOcrEngine(本地 PP-OCR) + OcrEngines(选引擎/回退)
 ├── log/        # ApiLogger —— 模型调用审计日志
-├── agent/      # Agent 主循环(ReAct)+ 工具(Tool 接口 / search_knowledge / knowledge_overview / get_knowledge_page)
+├── agent/      # Python 通信、模型适配和账号授权工具
 ├── service/    # AssistantService(一问一答的全流程)、ChatService(对话)、QaService(图片问答)、FileStorage(上传落盘)
 ├── web/        # Controller(REST + SSE 流式)+ SseStreamer + 统一异常处理
 ├── account/    # AccountStore(SQLite)/ AccountService / 角色与会话版本

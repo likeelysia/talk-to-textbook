@@ -41,6 +41,7 @@ public class HealthController {
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("status", "UP");
+        body.put("agentEngine", "python"); // 启动前已完成解释器和协议自检
         // 语义检索挂掉 = 服务还活着但"变笨了", 单独给监控一个信号
         body.put("degraded", !"UP".equals(embeddingStatus));
         body.put("knowledgeCount", store.count());

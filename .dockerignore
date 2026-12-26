@@ -12,6 +12,8 @@ models
 backups
 tmp
 *.log
+**/__pycache__
+.venv
 *.bak-*
 .env
 .env.*

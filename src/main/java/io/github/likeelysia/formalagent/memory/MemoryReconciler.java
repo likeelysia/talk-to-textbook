@@ -11,6 +11,9 @@ import java.util.Map;
  */
 public interface MemoryReconciler {
 
+    /** 在创建用户域时绑定当前账号的核心档案，只有无状态实现可直接共享。 */
+    default MemoryReconciler forCore(CoreMemoryStore core) { return this; }
+
     String ADD = "ADD";
     String UPDATE = "UPDATE";
     String DELETE = "DELETE";
