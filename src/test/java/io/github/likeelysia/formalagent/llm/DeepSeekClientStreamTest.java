@@ -196,4 +196,25 @@ class DeepSeekClientStreamTest {
         assertThatThrownBy(() -> client(url).chatWithToolsStream(messages(), List.of(), t -> { }))
                 .isInstanceOf(TransientApiException.class);
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {400, 401, 402, 403, 429, 500, 503, 504})
+    void upstreamDetailsNeverReachEitherMode(int code) throws Exception {
+        String url = startServer(code, "{\"error\":\"private-trace-sentinel\"}", -1);
+        var model = client(url);
+        try {
+            for (boolean stream : List.of(false, true)) {
+                var failure = org.assertj.core.api.Assertions.catchThrowable(() -> {
+                    if (stream) model.chatWithToolsStream(messages(), List.of(), text -> {});
+                    else model.chatWithTools(messages(), List.of());
+                });
+                assertThat(failure).isInstanceOf(AgentException.class)
+                        .hasMessageNotContaining("private-trace-sentinel").hasMessageNotContaining("{");
+                assertThat(failure instanceof TransientApiException).isEqualTo(code == 429 || code >= 500);
+                String hint = ((AgentException) failure).userMessage();
+                assertThat(hint).doesNotContain("private-trace-sentinel", "DeepSeek", "{");
+                if (code == 402) assertThat(hint).contains("补充余额");
+            }
+        } finally { model.shutdownStreamGuard(); }
+    }
 }

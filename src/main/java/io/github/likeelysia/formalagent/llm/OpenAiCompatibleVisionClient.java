@@ -143,15 +143,16 @@ public class OpenAiCompatibleVisionClient implements VisionClient {
 
             int code = response.statusCode();
             if (code == 429 || code >= 500) {
-                throw new TransientApiException(tag() + "暂时不可用(" + code + "):" + abbreviate(response.body()));
+                throw new TransientApiException("识图服务繁忙，请稍后重试。");
             }
             if (code < 200 || code >= 300) {
-                throw new AgentException(tag() + "返回错误(" + code + "):" + abbreviate(response.body()));
+                throw new AgentException("识图服务请求失败（" + code + "），请检查图片或联系管理员。");
             }
 
             ChatResponse parsed = mapper.readValue(response.body(), ChatResponse.class);
-            if (parsed.choices() == null || parsed.choices().isEmpty()) {
-                throw new TransientApiException(tag() + "返回里没有 choices:" + abbreviate(response.body()));
+            if (parsed == null || parsed.choices() == null || parsed.choices().isEmpty()
+                    || parsed.choices().get(0) == null || parsed.choices().get(0).message() == null) {
+                throw new TransientApiException("识图服务未返回结果，请重试。");
             }
             String content = parsed.choices().get(0).message().content();
             if (content == null || content.isBlank()) {
@@ -161,9 +162,9 @@ public class OpenAiCompatibleVisionClient implements VisionClient {
             return content.strip();
 
         } catch (JsonProcessingException e) {
-            throw new AgentException("JSON 处理失败:" + e.getMessage(), e);
+            throw new AgentException("识图结果格式异常，请重试。", e);
         } catch (IOException e) {
-            throw new TransientApiException("调用" + tag() + "失败(IO):" + e.getMessage(), e);
+            throw new TransientApiException("暂时无法连接识图服务，请稍后重试。", e);
         }
     }
 
@@ -235,11 +236,5 @@ public class OpenAiCompatibleVisionClient implements VisionClient {
 
     private static boolean isBlank(String s) {
         return s == null || s.isBlank();
-    }
-
-    private static String abbreviate(String s) {
-        if (s == null) return "";
-        String one = s.replaceAll("\\s+", " ").strip();
-        return one.length() <= 300 ? one : one.substring(0, 300) + "...";
     }
 }

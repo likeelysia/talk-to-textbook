@@ -153,6 +153,43 @@
     }
   }
 
+  let balanceVersion = 0;
+  async function checkBalance(refresh = false) {
+    const version = ++balanceVersion;
+    $('refreshBalance').disabled = true;
+    try {
+      const result = await api('/api/admin/accounts/balance' + (refresh ? '?refresh=true' : ''), {cache:'no-store'});
+      if (version !== balanceVersion) return;
+      const totals = Object.entries(result.amounts || {}).map(([unit, amount]) =>
+        (unit === 'CNY' ? '¥' : 'US$') + amount).join('  /  ');
+      const descriptions = {
+        normal: totals + ' · 余额充足',
+        low: totals + ' · 余额偏低，请及时充值，以免问答中断。',
+        empty: '余额不足，AI 问答暂不可用。充值后请重新查询。',
+        unsupported: '当前使用其他模型接口，请前往对应平台查看余额。',
+        unknown: '暂时查不到余额，请稍后重新查询。'
+      };
+      $('balance').dataset.state = result.state;
+      $('balanceStatus').textContent = descriptions[result.state] || descriptions.unknown;
+      $('balanceTime').textContent = '最近检查 ' + new Date(result.checkedAt).toLocaleString('zh-CN');
+    } catch (_) {
+      if (version !== balanceVersion) return;
+      $('balance').dataset.state = 'unknown';
+      $('balanceStatus').textContent = '查询失败，请稍后重试。';
+      $('balanceTime').textContent = '';
+    } finally {
+      if (version === balanceVersion) $('refreshBalance').disabled = false;
+    }
+  }
+  $('refreshBalance').addEventListener('click', () => checkBalance(true));
+  window.addEventListener('pagehide', () => {
+    balanceVersion++;
+    $('panel').hidden = true;
+    $('balanceStatus').textContent = '';
+    $('balanceTime').textContent = '';
+  });
+  window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+
   async function init() {
     try {
       const me = await fetch('/api/auth/me', { credentials: 'same-origin' }).then(r => r.json());
@@ -161,6 +198,10 @@
         return;
       }
       $('panel').hidden = false;
+      checkBalance();
+      setInterval(() => {
+        if (!document.hidden && !$('panel').hidden) checkBalance();
+      }, 60000);
       await getCsrf();
       await load();
     } catch (_) {

@@ -165,7 +165,39 @@ function clearPrivateDom() {
     document.body.classList.add('identity-invalid');
 }
 
+let balanceTimer, balanceRequest = 0;
+function clearBalance() {
+    clearInterval(balanceTimer);
+    balanceTimer = null;
+    balanceRequest++;
+    const notice = document.getElementById('balanceNotice');
+    if (notice) notice.hidden = true;
+}
+async function checkBalanceNotice() {
+    const notice = document.getElementById('balanceNotice');
+    if (!notice || !identityReady || document.hidden || !balanceTimer) return;
+    const request = ++balanceRequest;
+    const epoch = authEpoch;
+    let state;
+    try {
+        const res = await authFetch('/api/admin/accounts/balance', {cache:'no-store'});
+        state = res.ok ? (await res.json()).state : 'unknown';
+    } catch (_) {
+        state = 'unknown';
+    }
+    if (request !== balanceRequest || epoch !== authEpoch || !identityReady) return;
+    const labels = {
+        low: 'DeepSeek 余额偏低，前往管理后台查看 ↗',
+        empty: 'DeepSeek 余额不足，充值后可继续提问。查看详情 ↗',
+        unknown: '暂时查不到 DeepSeek 余额，前往管理后台重查 ↗'
+    };
+    const label = labels[state];
+    notice.hidden = !label;
+    notice.dataset.state = state;
+    document.getElementById('balanceLink').textContent = label || '';
+}
 function bumpAuthEpoch(redirect = false) {
+    clearBalance();
     authEpoch++;
     navigation++;
     threadReady = false;
@@ -210,6 +242,10 @@ async function initUserStorage() {
         localStorage.removeItem('fa.conversationId');
         authEpoch++;
         identityReady = true;
+        if (me.role === 'ADMIN') {
+            balanceTimer = setInterval(checkBalanceNotice, 60000);
+            checkBalanceNotice();
+        }
         notifyAuthChange();
         return true;
     } catch (e) {
@@ -260,12 +296,20 @@ function scrollToBottom(force) {
     if (force || slack < 80) messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
+function showQuestionError(bubble, err) {
+    const message = err.message || '';
+    bubble.textContent = err instanceof TypeError || /^(Failed to fetch|NetworkError|Load failed)/i.test(message)
+        ? '连接中断，请检查网络后重试。'
+        : message || '这次没能完成回答，请稍后重试。';
+    checkBalanceNotice();
+}
+
 async function readError(res) {
     try {
         const j = await res.json();
-        return j.error || JSON.stringify(j);
+        return typeof j.error === 'string' ? j.error : '请求未完成，请稍后重试。';
     } catch {
-        return res.status + ' ' + res.statusText;
+        return res.status === 413 ? '上传内容过大，请缩小图片或减少张数。' : '服务暂时不可用，请稍后重试。';
     }
 }
 
@@ -1120,7 +1164,7 @@ async function answerByStream(question, webSearch) {
             return;                                     // 半截答案留着,不当错误处理
         }
         bubble.className = 'bubble bot error';
-        bubble.textContent = '出错了:' + err.message;
+        showQuestionError(bubble, err);
         await fallBackToDefaultConversation(err);
     } finally {
         cancelRender();
@@ -1142,7 +1186,7 @@ async function answerByText(question, webSearch) {
     } catch (err) {
         if (err instanceof IdentityChangedError || !opAlive(op)) return;
         bubble.className = 'bubble bot error';
-        bubble.textContent = '出错了:' + err.message;
+        showQuestionError(bubble, err);
         await fallBackToDefaultConversation(err);
     } finally {
         if (opAlive(op)) setStreaming(false);
@@ -1179,7 +1223,7 @@ async function answerByImages(filesToSend, question) {
     } catch (err) {
         if (err instanceof IdentityChangedError || !opAlive(op)) return;
         bubble.className = 'bubble bot error';
-        bubble.textContent = '出错了:' + err.message;
+        showQuestionError(bubble, err);
         await fallBackToDefaultConversation(err);
     } finally {
         clearInterval(timer);
@@ -2062,7 +2106,7 @@ window.addEventListener('pageshow', (event) => {
     }
 });
 document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && identityReady) recheckIdentity();
+    if (document.visibilityState === 'visible' && identityReady) recheckIdentity().then(ok => { if (ok) checkBalanceNotice(); });
 });
 window.addEventListener('focus', () => {
     if (identityReady) recheckIdentity();

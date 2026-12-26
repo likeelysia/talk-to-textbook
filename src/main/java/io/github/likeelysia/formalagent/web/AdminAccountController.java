@@ -4,6 +4,10 @@ import io.github.likeelysia.formalagent.account.Account;
 import io.github.likeelysia.formalagent.account.AccountService;
 import io.github.likeelysia.formalagent.exception.AgentException;
 import io.github.likeelysia.formalagent.usage.UsageService;
+import io.github.likeelysia.formalagent.llm.DeepSeekBalance;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.RequestParam;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +46,16 @@ public class AdminAccountController {
         body.put("count", views.size());
         body.put("accounts", views);
         return body;
+    }
+
+    @Autowired
+    private DeepSeekBalance balance;
+
+    @GetMapping("/balance")
+    public ResponseEntity<DeepSeekBalance.Status> balance(Authentication auth,
+            @RequestParam(defaultValue = "false") boolean refresh) {
+        requireAdmin(auth);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(balance.get(refresh));
     }
 
     @GetMapping("/usage")

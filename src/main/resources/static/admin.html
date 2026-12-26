@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>账号与用量 · 灯下</title>
-  <link rel="stylesheet" href="/admin.css">
+  <link rel="stylesheet" href="/admin.css?v=20261227-b1">
 </head>
 <body>
 <header class="top">
@@ -20,6 +20,19 @@
   </section>
 
   <div id="panel" hidden>
+    <section class="card balance" id="balance" aria-labelledby="balanceTitle">
+      <div class="section-head">
+        <div>
+          <h2 id="balanceTitle">DeepSeek 账户余额</h2>
+          <p id="balanceStatus" role="status">正在查询…</p>
+        </div>
+        <button id="refreshBalance" type="button">重新查询</button>
+      </div>
+      <div class="balance-foot">
+        <span id="balanceTime" class="muted"></span>
+        <a href="https://platform.deepseek.com/" target="_blank" rel="noopener noreferrer">前往 DeepSeek 开放平台 ↗</a>
+      </div>
+    </section>
     <section class="card">
       <div class="section-head">
         <div><h1>账号</h1><p class="muted">邀请制；朋友使用独立账号，数据互不可见。</p></div>
@@ -46,6 +59,6 @@
     </section>
   </div>
 </main>
-<script src="/admin.js" defer></script>
+<script src="/admin.js?v=20261227-b1" defer></script>
 </body>
 </html>

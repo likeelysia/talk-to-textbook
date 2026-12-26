@@ -23,6 +23,15 @@ public class ApiExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
+    static String publicMessage(Exception e) {
+        if (!(e instanceof AgentException agent) || agent.userMessage() == null || agent.userMessage().isBlank())
+            return "服务暂时遇到问题，请稍后再试。";
+        String message = agent.userMessage();
+        if (message.startsWith("没读到 API 密钥") || message.contains("FA_AGENT_PYTHON"))
+            return "服务尚未配置好，请联系管理员。";
+        return message;
+    }
+
     /** 资源繁忙(模型并发/排队满)→ 503,让前端提示"稍后再试"。 */
     @ExceptionHandler(OverloadedException.class)
     @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
@@ -36,7 +45,7 @@ public class ApiExceptionHandler {
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public Map<String, String> onAgentException(AgentException e) {
         log.warn("业务异常:{}", e.getMessage());
-        return Map.of("error", e.getMessage() == null ? "业务异常" : e.getMessage());
+        return Map.of("error", publicMessage(e));
     }
 
     /** 其他异常:框架自己的异常(405/415/404 等)保留它自带的状态码,真未预期的才 500。 */
@@ -52,6 +61,6 @@ public class ApiExceptionHandler {
             log.warn("请求异常({}):{}", status.value(), e.getMessage());
         }
         return ResponseEntity.status(status)
-                .body(Map.of("error", String.valueOf(e.getMessage())));
+                .body(Map.of("error", status.is5xxServerError() ? publicMessage(e) : String.valueOf(e.getMessage())));
     }
 }

@@ -31,6 +31,11 @@ class Model(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         last = body["messages"][-1]
+        if "simulate-402" in str(last.get("content")):
+            self.send_response(402)
+            self.end_headers()
+            self.wfile.write(encode({"error":{"message":"private-trace-sentinel","code":"insufficient_balance_error"}}))
+            return
         if last["role"] == "tool":
             assert last.get("tool_call_id") == "c1" and "42" in last["content"]
             message = {"content": "结果是42"}
@@ -143,6 +148,22 @@ def smoke(jar):
                 share(c, b)
                 request(clear + "&confirmation=" + previous, method="DELETE", expected=400)
                 assert request(clear + "&confirmation=" + group(b)["confirmation"], method="DELETE")["forgotten"]
+                balance_url = "/api/admin/accounts/balance"
+                assert request(balance_url)["state"] == "unsupported"
+                empty = {"question":"simulate-402", "conversationId":"default"}
+                normal = request("/api/agent", empty, expected=400)["error"]
+                streamed = request("/api/agent/stream", empty)
+                for text in [normal, streamed]:
+                    assert "补充余额" in text and "private-trace" not in text and "DeepSeek" not in text
+                assert "event:error" in streamed.replace(" ", "")
+                user_password = secrets.token_urlsafe(24)
+                request("/api/admin/accounts", {"username":"viewer1", "password":user_password, "role":"USER"})
+                cookies.clear()
+                csrf.clear()
+                token()
+                request("/login", {"username":"viewer1", "password":user_password}, True)
+                request(balance_url, expected=403)
+                print("PASS admin-only balance, sanitized HTTP and streaming 402", flush=True)
                 print("PASS shared scope, unconfirmed and stale requests rejected, current group accepted", flush=True)
                 print("PASS login + CSRF, Python Agent, model -> calculator -> model, SSE", events,
                       "two answers stored once each", flush=True)

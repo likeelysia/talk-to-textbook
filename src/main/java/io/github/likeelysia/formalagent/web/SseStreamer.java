@@ -112,7 +112,7 @@ public class SseStreamer {
             } catch (Exception e) {
                 log.warn("流式问答中断:{}", e.getMessage());
                 quiet(() -> sendEvent(emitter, "error",
-                        Map.of("message", e.getMessage() == null ? "服务端异常" : e.getMessage())));
+                        Map.of("message", ApiExceptionHandler.publicMessage(e))));
             } finally {
                 heartbeat.cancel(false);
                 quiet(emitter::complete);

@@ -52,6 +52,9 @@ public class DeepSeekClient implements LlmClient {
     private static final int ERROR_BODY_MAX_BYTES = 4096;
     private static final int ERROR_BODY_READ_BUFFER = 1024;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private DeepSeekBalance balance;
+
     private final HttpClient client;                     // 重对象:构造时建一份,复用
     private final ObjectMapper mapper;                   // ← 容器注入的统一 JSON 序列化器
     private final AppConfig config;                      // ← 配置也由容器塞进来
@@ -197,25 +200,17 @@ public class DeepSeekClient implements LlmClient {
             if (config.debug()) log.debug("请求体:{}", body);
 
             int code = response.statusCode();
-            if (code == 429 || code >= 500) {
-                // 瞬时故障 → 抛可重试异常(交给 @Retryable 重试)
-                throw new TransientApiException("DeepSeek 暂时不可用(" + code + "):" + abbreviate(response.body()));
-            }
-            if (code < 200 || code >= 300) {
-                // 业务错误 → 直接失败,不重试
-                throw new AgentException("DeepSeek 返回错误(" + code + "):" + abbreviate(response.body()));
-            }
+            if (code < 200 || code >= 300) throw rejected(code, false);
 
             ChatResponse parsed = mapper.readValue(response.body(), ChatResponse.class);
-            if (parsed.choices() == null || parsed.choices().isEmpty()) {
-                throw new TransientApiException("DeepSeek 返回里没有 choices:" + abbreviate(response.body()));
+            if (parsed == null || parsed.choices() == null || parsed.choices().isEmpty()
+                    || parsed.choices().get(0) == null || parsed.choices().get(0).message() == null) {
+                throw new TransientApiException("模型没有返回有效回答，请稍后重试。");
             }
             return parsed;
 
         } catch (JsonProcessingException e) {          // 注意:它是 IOException 的子类,要先接
-            throw new AgentException("JSON 处理失败:" + e.getMessage(), e);
-        } catch (IOException e) {
-            throw new TransientApiException("网络异常:" + e.getMessage(), e);
+            throw new AgentException("AI 服务返回格式异常，请稍后重试。", e);
         }
     }
 
@@ -243,7 +238,7 @@ public class DeepSeekClient implements LlmClient {
         try {
             body = mapper.writeValueAsString(request);
         } catch (JsonProcessingException e) {
-            throw new AgentException("JSON 处理失败:" + e.getMessage(), e);
+            throw new AgentException("AI 服务返回格式异常，请稍后重试。", e);
         }
         if (config.debug()) log.debug("请求体(stream):{}", body);
 
@@ -261,7 +256,7 @@ public class DeepSeekClient implements LlmClient {
             response = client.send(httpRequest, HttpResponse.BodyHandlers.ofInputStream());
         } catch (IOException e) {
             // 还没读到任何一行 → 安全重试
-            throw new TransientApiException("网络异常(尚未开始输出,可重试):" + e.getMessage(), e);
+            throw new TransientApiException("连接 AI 服务失败，请稍后重试。", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new AgentException("调用被中断", e);
@@ -276,17 +271,11 @@ public class DeepSeekClient implements LlmClient {
                     streamGuardScheduler, "错误响应数据")) {
                 errorBody = readErrorBody(response.body(), guard);
             } catch (ErrorBodyTimeoutException e) {
-                if (code == 429 || code >= 500) {
-                    throw new TransientApiException("DeepSeek 错误响应读取超时(" + code + "):" + e.getMessage(), e);
-                }
-                throw new AgentException("DeepSeek 错误响应读取超时(" + code + "):" + e.getMessage(), e);
+                throw rejected(code, true);
             }
             ApiLogger.record(config.deepseek().model(), code, System.currentTimeMillis() - start,
                     body.length(), errorBody.length());
-            if (code == 429 || code >= 500) {
-                throw new TransientApiException("DeepSeek 暂时不可用(" + code + "):" + abbreviate(errorBody));
-            }
-            throw new AgentException("DeepSeek 返回错误(" + code + "):" + abbreviate(errorBody));
+            throw rejected(code, false);
         }
 
         try (StreamReadGuard guard = new StreamReadGuard(
@@ -346,12 +335,14 @@ public class DeepSeekClient implements LlmClient {
             if (guard.isTimedOut()) {
                 throw new AgentException(guard.reason(), e);
             }
-            throw streamFailure(emitted, "流式解析失败:" + e.getMessage(), e);
+            throw streamFailure(emitted, "回答传输中断，请稍后重试。", e);
+        } catch (AgentException e) {
+            throw e; // 明确取消和看门狗超时已有安全提示，不当作临时故障重试。
         } catch (RuntimeException e) {                     // 连接中途断开等
             if (guard.isTimedOut()) {
                 throw new AgentException(guard.reason(), e);
             }
-            throw streamFailure(emitted, "流式读取失败:" + e.getMessage(), e);
+            throw streamFailure(emitted, "回答传输中断，请稍后重试。", e);
         }
 
         ApiLogger.record(config.deepseek().model(), 200, System.currentTimeMillis() - start,
@@ -455,10 +446,20 @@ public class DeepSeekClient implements LlmClient {
         }
     }
 
-    /** 出错时截断返回体,避免把整页 HTML/JSON 刷进日志。 */
-    private static String abbreviate(String s) {
-        if (s == null) return "";
-        String one = s.replaceAll("\\s+", " ").strip();
-        return one.length() <= 300 ? one : one.substring(0, 300) + "...";
+    /** 错误正文可能包含完整请求、凭据或上游追踪号，不能拼进给用户的异常。 */
+    private AgentException rejected(int code, boolean bodyTimedOut) {
+        if (code == 402 && balance != null) balance.exhausted();
+        String hint = switch (code) {
+            case 402 -> "AI 服务额度已用完，请联系管理员补充余额后重试。";
+            case 401, 403 -> "AI 服务授权失败，请联系管理员检查配置。";
+            case 429 -> "提问太频繁了，请稍等片刻再试。";
+            case 408, 504 -> "AI 服务响应超时，请稍后重试。";
+            case 400, 413, 422 -> "模型未能处理这个问题，请尝试缩短或调整内容后再提问。";
+            default -> "AI 服务暂时不可用，请稍后重试。";
+        };
+        String diagnostic = (bodyTimedOut ? "DeepSeek 错误响应读取超时" : "DeepSeek 返回错误")
+                + "(" + code + ")";
+        return code == 429 || code >= 500 ? new TransientApiException(diagnostic, hint)
+                : new AgentException(diagnostic, hint, null);
     }
 }

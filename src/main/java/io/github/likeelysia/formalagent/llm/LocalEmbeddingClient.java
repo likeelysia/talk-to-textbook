@@ -142,7 +142,7 @@ public class LocalEmbeddingClient implements EmbeddingClient {
                     client, builder.build(), HttpResponse.BodyHandlers.ofString(), timeoutSeconds);
             int code = response.statusCode();
             if (code < 200 || code >= 300) {
-                String detail = "embedding 服务返回错误(" + code + "):" + abbreviate(response.body());
+                String detail = "教材检索服务暂时不可用，请稍后重试。";
                 if (code == 429 || code >= 500) {
                     throw new TransientApiException(detail);
                 }
@@ -162,9 +162,7 @@ public class LocalEmbeddingClient implements EmbeddingClient {
             }
             return vectors;
         } catch (JsonProcessingException e) {
-            throw new AgentException("embedding JSON 处理失败:" + e.getMessage(), e);
-        } catch (IOException e) {
-            throw new TransientApiException("连接 embedding 服务失败(是不是没启动?):" + e.getMessage(), e);
+            throw new AgentException("教材检索结果格式异常，请稍后重试。", e);
         }
     }
 
@@ -248,11 +246,5 @@ public class LocalEmbeddingClient implements EmbeddingClient {
             Thread.currentThread().interrupt();
             return "DOWN";
         }
-    }
-
-    private static String abbreviate(String s) {
-        if (s == null) return "";
-        String one = s.replaceAll("\\s+", " ").strip();
-        return one.length() <= 200 ? one : one.substring(0, 200) + "...";
     }
 }

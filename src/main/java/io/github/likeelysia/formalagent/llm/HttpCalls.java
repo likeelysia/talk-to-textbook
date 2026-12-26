@@ -40,15 +40,15 @@ final class HttpCalls {
             Throwable cause = e.getCause() == null ? e : e.getCause();
             if (cause instanceof TimeoutException) {
                 throw new TransientApiException(
-                        "HTTP 请求超时(" + seconds + "s,连接可能已失效):" + request.uri(), cause);
+                        "服务响应超时，请稍后重试。", cause);
             }
             if (cause instanceof IOException) {
-                throw new TransientApiException("网络异常:" + cause.getMessage(), cause);
+                throw new TransientApiException("暂时无法连接服务，请稍后重试。", cause);
             }
             if (cause instanceof RuntimeException re) {
                 throw re;
             }
-            throw new AgentException("HTTP 调用失败:" + cause, cause);
+            throw new AgentException("服务请求失败，请稍后重试。", cause);
         }
     }
 }

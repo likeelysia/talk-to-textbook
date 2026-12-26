@@ -204,3 +204,7 @@ button.danger { color: #fff; }
 
 .mobile-drawer .side{flex-direction:column}.mobile-drawer .side > .card{flex:0 0 auto}
 
+
+#balanceNotice:not([hidden]) { flex: none; background: #fff4d9; padding: 9px 16px; color: #775017; font-size: 14px; line-height: 1.55; }
+#balanceNotice[data-state="empty"] { background: #ffebe5; color: #96392b; }
+#balanceNotice a { color: inherit; text-underline-offset: 3px; }

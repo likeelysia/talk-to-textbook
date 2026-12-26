@@ -18,7 +18,7 @@ function setup(fetch) {
   const c = vm.createContext({window:{fetch,addEventListener:(name,fn)=>handlers[name]=fn},document:{addEventListener(){},cookie:'',visibilityState:'visible',body:{classList:{add(){},remove(){}}},getElementById:byId,querySelectorAll:()=>controls},
     localStorage:{getItem(){return null;},removeItem(){},setItem:(key,value)=>writes.push({key,value})},
     location:{pathname:'/study.html',href:''},TextDecoder,TextEncoder,AbortController,FormData,setInterval:()=>1,clearInterval:()=>{},setTimeout,clearTimeout,console,
-    navigation:0,threadReady:true,threadRequest:0,sendBtn:byId('send'),identityCheckTask:null,
+    balanceTimer:0,balanceRequest:0,navigation:0,threadReady:true,threadRequest:0,sendBtn:byId('send'),identityCheckTask:null,
     generating:false,imageProcessing:0,webSearchToggle:{checked:false},webSearchStorageKey:()=>'web',
     clearPicked(){},notifyAuthChange(){},authEpoch:1,authUserId:'A',identityReady:true,CONV_STORAGE_KEY:'fa.conversationId.A',currentConversationId:'default',streamCtrl:null,activeUserOp:null,
     messagesEl:byId('messages'),coreTextEl:byId('coreText'),coreCountEl:byId('coreCount'),noteSelectMode:false,noteSelected:new Set(),currentNoteId:null,addBubble:()=>element(),renderStoredMessage:(m)=>writes.push({render:m.content}),loadMemoryCount(){},
@@ -26,7 +26,7 @@ function setup(fetch) {
     setStreaming:value=>writes.push({streaming:value}),renderAnswer:x=>JSON.stringify(x),renderRichText:x=>x,scrollToBottom(){},
     fallBackToDefaultConversation:async()=>writes.push({fallback:true}),STREAM_RENDER_THROTTLE_MS:150,STREAM_RENDER_MIN_CHARS:12});
   const identityClass=source.match(/^class IdentityChangedError[^]*?^}/m);if(!identityClass)throw new Error('Missing identity error class');vm.runInContext(identityClass[0],c);
-  for(const name of ['beginUserOp','opAlive','clearPrivateDom','bumpAuthEpoch','initUserStorage','authFetch','apiJson','loadThread','parseSseEvent','readSse','countOf','safeToRenderPartial','answerByStream','askText','askImages','recheckIdentity','loadCoreMemory','answerByImages']) vm.runInContext(fn(name),c);
+  for(const name of ['beginUserOp','opAlive','clearPrivateDom','clearBalance','checkBalanceNotice','showQuestionError','bumpAuthEpoch','initUserStorage','authFetch','apiJson','loadThread','parseSseEvent','readSse','countOf','safeToRenderPartial','answerByStream','askText','askImages','recheckIdentity','loadCoreMemory','answerByImages']) vm.runInContext(fn(name),c);
   const begin=source.indexOf("window.addEventListener('pageshow'");
   const end=source.indexOf('(function unusedOldPageshow()',begin);
   if(begin<0 || end<0)throw new Error('Missing pageshow source');

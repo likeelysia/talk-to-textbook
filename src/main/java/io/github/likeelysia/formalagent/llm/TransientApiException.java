@@ -10,4 +10,5 @@ import io.github.likeelysia.formalagent.exception.AgentException;
 public class TransientApiException extends AgentException {
     public TransientApiException(String message) { super(message); }
     public TransientApiException(String message, Throwable cause) { super(message, cause); }
+    TransientApiException(String diagnostic, String hint) { super(diagnostic, hint, null); }
 }
